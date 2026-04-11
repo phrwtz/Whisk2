@@ -17,12 +17,14 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from backend.app.agents.checkpoints import CheckpointManager
+from backend.app.agents.model_factory import MODEL_BACKEND_TABULAR, normalize_model_backend
 from backend.app.agents.train import TrainConfig, Trainer
 
 SESSION_SCHEMA_VERSION = 1
 BENCHMARK_GAMES_DEFAULT = 0
 BENCHMARK_SIMULATIONS_DEFAULT = 96
 BENCHMARK_ANCHOR_GAP_DEFAULT = 24
+MODEL_BACKEND_DEFAULT = MODEL_BACKEND_TABULAR
 
 
 def parse_args() -> argparse.Namespace:
@@ -39,6 +41,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--replay-capacity", type=int, default=20000)
     parser.add_argument("--replay-sample-size", type=int, default=4000)
     parser.add_argument("--train-passes", type=int, default=2)
+    parser.add_argument(
+        "--model-backend",
+        type=str,
+        default=MODEL_BACKEND_DEFAULT,
+        help="Model backend: tabular (default) or mlp (numpy required)",
+    )
     parser.add_argument("--benchmark-games", type=int, default=BENCHMARK_GAMES_DEFAULT)
     parser.add_argument("--benchmark-simulations", type=int, default=BENCHMARK_SIMULATIONS_DEFAULT)
     parser.add_argument("--benchmark-anchor-gap", type=int, default=BENCHMARK_ANCHOR_GAP_DEFAULT)
@@ -105,6 +113,7 @@ def _train_args_from_cli(args: argparse.Namespace) -> Dict[str, Any]:
         "replay_capacity": int(args.replay_capacity),
         "replay_sample_size": int(args.replay_sample_size),
         "train_passes": int(args.train_passes),
+        "model_backend": normalize_model_backend(args.model_backend),
         "benchmark_games": int(args.benchmark_games),
         "benchmark_simulations": int(args.benchmark_simulations),
         "benchmark_anchor_gap": int(args.benchmark_anchor_gap),
@@ -207,6 +216,11 @@ def main() -> None:
                 or args.benchmark_anchor_gap != BENCHMARK_ANCHOR_GAP_DEFAULT
             ):
                 train_args["benchmark_anchor_gap"] = int(args.benchmark_anchor_gap)
+            if (
+                "model_backend" not in loaded_train_args
+                or normalize_model_backend(args.model_backend) != MODEL_BACKEND_DEFAULT
+            ):
+                train_args["model_backend"] = normalize_model_backend(args.model_backend)
 
             print(
                 f"[train-runner] loaded session: {args.session_file} "
@@ -259,7 +273,7 @@ def main() -> None:
         print(
             f"[train-runner] status completed={completed_generations} "
             f"target_total={target_total_iterations} run_iterations={run_iterations} "
-            f"resume={resume}",
+            f"resume={resume} backend={train_args.get('model_backend', MODEL_BACKEND_DEFAULT)}",
             flush=True,
         )
 
@@ -288,6 +302,7 @@ def main() -> None:
         replay_capacity=int(train_args["replay_capacity"]),
         replay_sample_size=int(train_args["replay_sample_size"]),
         train_passes=int(train_args["train_passes"]),
+        model_backend=normalize_model_backend(train_args.get("model_backend", MODEL_BACKEND_DEFAULT)),
         benchmark_games=int(train_args.get("benchmark_games", 0)),
         benchmark_simulations=int(train_args.get("benchmark_simulations", 96)),
         benchmark_anchor_gap=int(train_args.get("benchmark_anchor_gap", 24)),

@@ -73,6 +73,9 @@ def test_managed_session_persists_params_and_resumes(tmp_path: Path):
     assert session.exists()
     assert manifest.exists()
 
+    session_payload = json.loads(session.read_text(encoding="utf-8"))
+    assert session_payload["train_args"]["model_backend"] == "tabular"
+
     m1 = json.loads(manifest.read_text(encoding="utf-8"))
     assert [int(row["generation"]) for row in m1] == [0, 1]
 

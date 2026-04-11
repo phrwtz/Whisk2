@@ -5,6 +5,7 @@ from __future__ import annotations
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from copy import deepcopy
 from collections import deque
+import pickle
 import random
 from dataclasses import dataclass
 from typing import Dict, List
@@ -12,7 +13,6 @@ from typing import Dict, List
 from .encoding import ActionCodec, StateEncoder
 from .env import WhiskEnv
 from .mcts import MCTS
-from .model import WhiskPolicyValueModel
 from ..game import Mark, MAX_PIECES_PER_PLAYER, Piece, score_for_move
 
 POST_MIN_DELAY_SEC = 0.1
@@ -111,7 +111,7 @@ def _shape_value_target(example: Dict[str, object], terminal_value: float) -> fl
 
 
 def _generate_examples_shard(
-    model_table: Dict[object, object],
+    model_blob: bytes,
     games: int,
     seed: int,
     max_turns: int,
@@ -119,8 +119,7 @@ def _generate_examples_shard(
     shard_offset: int,
     progress_interval: int = 0,
 ) -> List[Dict[str, object]]:
-    model = WhiskPolicyValueModel()
-    model.table = model_table
+    model = pickle.loads(model_blob)
 
     examples: List[Dict[str, object]] = []
     for local_game_idx in range(games):
@@ -223,7 +222,7 @@ def _generate_examples_shard(
 
 
 class SelfPlayRunner:
-    def __init__(self, model: WhiskPolicyValueModel, config: SelfPlayConfig) -> None:
+    def __init__(self, model: object, config: SelfPlayConfig) -> None:
         self.model = model
         self.config = config
 
@@ -231,9 +230,10 @@ class SelfPlayRunner:
         if self.config.games <= 0:
             raise ValueError("games must be > 0")
         progress_interval = max(1, self.config.games // 10)
+        model_blob = pickle.dumps(self.model, protocol=pickle.HIGHEST_PROTOCOL)
         if workers <= 1:
             return _generate_examples_shard(
-                model_table=self.model.table,
+                model_blob=model_blob,
                 games=self.config.games,
                 seed=self.config.seed,
                 max_turns=self.config.max_turns,
@@ -257,7 +257,7 @@ class SelfPlayRunner:
                 futures.append(
                     ex.submit(
                         _generate_examples_shard,
-                        self.model.table,
+                        model_blob,
                         sz,
                         self.config.seed + i * 10_000,
                         self.config.max_turns,

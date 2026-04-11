@@ -12,7 +12,7 @@ import random
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from .baselines import RandomAgent
 from .checkpoints import CheckpointManager
@@ -20,7 +20,12 @@ from .encoding import ActionCodec, StateEncoder
 from .env import WhiskEnv
 from .eval import Arena
 from .mcts import MCTS
-from .model import WhiskPolicyValueModel
+from .model_factory import (
+    MODEL_BACKEND_TABULAR,
+    create_model,
+    load_model_with_backend,
+    normalize_model_backend,
+)
 from .replay import ReplayBuffer
 from .selfplay import SelfPlayConfig, SelfPlayRunner
 from ..game import Mark
@@ -45,6 +50,7 @@ class TrainConfig:
     replay_sample_size: int = 4000
     train_passes: int = 2
     seed: int = 0
+    model_backend: str = MODEL_BACKEND_TABULAR
     resume: bool = False
     progress: bool = False
     # Optional stronger benchmark track to avoid random-opponent saturation.
@@ -58,7 +64,7 @@ class ModelAgent:
 
     name = "mcts_model"
 
-    def __init__(self, model: WhiskPolicyValueModel, simulations: int = 48, rollout_max_turns: int = 80) -> None:
+    def __init__(self, model: Any, simulations: int = 48, rollout_max_turns: int = 80) -> None:
         self.model = model
         self.simulations = simulations
         self.rollout_max_turns = rollout_max_turns
@@ -83,7 +89,9 @@ class ModelAgent:
 class Trainer:
     def __init__(self, config: TrainConfig) -> None:
         self.config = config
-        self.best_model = WhiskPolicyValueModel()
+        self.model_backend = normalize_model_backend(config.model_backend)
+        self.config.model_backend = self.model_backend
+        self.best_model = create_model(self.model_backend, seed=self.config.seed)
 
     def _log(self, message: str) -> None:
         if self.config.progress:
@@ -100,7 +108,7 @@ class Trainer:
         *,
         manifest: List[Dict[str, object]],
         start_generation: int,
-    ) -> tuple[int, WhiskPolicyValueModel]:
+    ) -> tuple[int, Any]:
         if not manifest:
             return (0, self.best_model.copy())
 
@@ -124,7 +132,11 @@ class Trainer:
         if not anchor_path.exists():
             return (anchor_generation, self.best_model.copy())
 
-        return (anchor_generation, WhiskPolicyValueModel.load(anchor_path))
+        try:
+            _, anchor_model = load_model_with_backend(anchor_path)
+            return (anchor_generation, anchor_model)
+        except Exception:
+            return (anchor_generation, self.best_model.copy())
 
     def train(self, checkpoint_path: Path, replay_path: Path | None = None) -> Dict[str, object]:
         if self.config.iterations <= 0:
@@ -154,7 +166,14 @@ class Trainer:
         if self.config.resume and manager.best_path() is not None:
             best_path = manager.best_path()
             assert best_path is not None
-            self.best_model = WhiskPolicyValueModel.load(best_path)
+            loaded_backend, loaded_model = load_model_with_backend(best_path)
+            if loaded_backend != self.model_backend:
+                raise ValueError(
+                    f"Resume checkpoint backend mismatch: found {loaded_backend!r}, "
+                    f"requested {self.model_backend!r}. Use --model-backend {loaded_backend} "
+                    "or start a fresh checkpoint/session."
+                )
+            self.best_model = loaded_model
             start_generation = manager.last_generation() + 1
             for rec in manager.load_manifest():
                 if rec.get("promoted") and int(rec.get("generation", 0)) > 0:
@@ -198,7 +217,7 @@ class Trainer:
         self._log(
             f"[train] start generations {start_generation}..{end_generation}, "
             f"games/iter={self.config.games_per_iteration}, sims={self.config.selfplay_simulations}, "
-            f"workers={self.config.selfplay_workers}"
+            f"workers={self.config.selfplay_workers}, backend={self.model_backend}"
         )
 
         best_win_rate_vs_random = self.evaluate_vs_random(self.best_model, seed=self.config.seed)
@@ -327,7 +346,7 @@ class Trainer:
 
         best_path = manager.best_path() or checkpoint_path
         if best_path != checkpoint_path:
-            loaded = WhiskPolicyValueModel.load(best_path)
+            _, loaded = load_model_with_backend(best_path)
             loaded.save(checkpoint_path)
 
         total_elapsed = time.perf_counter() - overall_start
@@ -342,6 +361,7 @@ class Trainer:
             "benchmark_anchor_generation": benchmark_anchor_generation,
             "benchmark_games": self.config.benchmark_games,
             "benchmark_simulations": self.config.benchmark_simulations,
+            "model_backend": self.model_backend,
             "checkpoint": str(checkpoint_path),
             "lineage_manifest": str(manager.manifest_path),
             "replay_path": str(replay_path),
@@ -349,7 +369,7 @@ class Trainer:
             "promoted_generations": promoted_generations,
         }
 
-    def evaluate_vs_random(self, model: WhiskPolicyValueModel, seed: int = 0) -> float:
+    def evaluate_vs_random(self, model: Any, seed: int = 0) -> float:
         model_agent = ModelAgent(
             model,
             simulations=self._candidate_eval_simulations(),
@@ -379,8 +399,8 @@ class Trainer:
 
     def evaluate_vs_anchor(
         self,
-        model: WhiskPolicyValueModel,
-        anchor_model: WhiskPolicyValueModel,
+        model: Any,
+        anchor_model: Any,
         games: int,
         seed: int = 0,
     ) -> float:
@@ -419,8 +439,8 @@ class Trainer:
 
     def evaluate_candidate_vs_best(
         self,
-        candidate: WhiskPolicyValueModel,
-        best: WhiskPolicyValueModel,
+        candidate: Any,
+        best: Any,
         games: int,
         seed: int = 0,
     ) -> Dict[str, float | int]:

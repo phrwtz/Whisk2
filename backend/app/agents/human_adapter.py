@@ -16,7 +16,7 @@ from .baselines import GreedyScoreAgent
 from .encoding import ActionCodec, StateEncoder
 from .env import WhiskEnv
 from .mcts import MCTS
-from .model import WhiskPolicyValueModel
+from .model_factory import load_model
 from ..game import GameState, Mark, MAX_PIECES_PER_PLAYER, Piece, score_for_move
 
 Coord = Tuple[int, int]
@@ -47,7 +47,7 @@ class HumanVsAgentSession:
             )
         self.checkpoint_path = checkpoint_path
         self.rng = random.Random(seed)
-        self.model: Optional[WhiskPolicyValueModel] = None
+        self.model: Optional[object] = None
         self.greedy = GreedyScoreAgent()
         self.live_mcts_simulations = self._env_int("WHISK_BOT_MCTS_SIMS", 24, min_value=8, max_value=256)
         self.stochastic_temperature = self._env_float("WHISK_BOT_TEMPERATURE", 0.18, min_value=0.01, max_value=2.0)
@@ -142,7 +142,7 @@ class HumanVsAgentSession:
         )
         if checkpoint_path.exists():
             try:
-                self.model = WhiskPolicyValueModel.load(checkpoint_path)
+                self.model = load_model(checkpoint_path)
             except Exception:
                 self.model = None
 

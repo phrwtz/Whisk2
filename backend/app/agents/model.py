@@ -16,6 +16,7 @@ from .encoding import ActionCodec
 
 
 StateKey = Tuple[int, ...]
+MODEL_TYPE_MARKER = "tabular_v2"
 
 
 def _softmax(xs: Sequence[float]) -> List[float]:
@@ -158,14 +159,32 @@ class WhiskPolicyValueModel:
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "__whisk_model_type__": MODEL_TYPE_MARKER,
+            "table": self.table,
+        }
         with path.open("wb") as f:
-            pickle.dump(self.table, f)
+            pickle.dump(payload, f)
 
     @classmethod
     def load(cls, path: Path) -> "WhiskPolicyValueModel":
         model = cls()
         with path.open("rb") as f:
-            model.table = pickle.load(f)
+            payload = pickle.load(f)
+
+        if isinstance(payload, dict) and isinstance(payload.get("__whisk_model_type__"), str):
+            marker = str(payload.get("__whisk_model_type__", "")).lower()
+            if not marker.startswith("tabular"):
+                raise ValueError(f"Checkpoint is not a tabular model: {path}")
+            table = payload.get("table", {})
+        else:
+            # Legacy format: raw table dict.
+            table = payload
+
+        if not isinstance(table, dict):
+            raise ValueError(f"Invalid tabular checkpoint payload: {path}")
+
+        model.table = table
         return model
 
     def copy(self) -> "WhiskPolicyValueModel":

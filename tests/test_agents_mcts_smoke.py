@@ -47,6 +47,7 @@ def test_trainer_smoke_saves_checkpoint(tmp_path: Path):
 
     assert ckpt.exists()
     assert summary["iterations"] == 1
+    assert summary["model_backend"] == "tabular"
     assert summary["examples_last_iteration"] >= 0
     assert 0.0 <= summary["best_win_rate_vs_random"] <= 1.0
 
