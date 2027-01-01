@@ -715,9 +715,13 @@ def test_demo_uses_search_for_both_colors_from_the_first_move(monkeypatch):
     manager.reset()
     monkeypatch.setenv("WHISK_DEMO_DELAY_MIN_SEC", "0")
     monkeypatch.setenv("WHISK_DEMO_DELAY_MAX_SEC", "0")
+    monkeypatch.setenv('WHISK_SEARCH_TIME_SEC','0.01')
+    monkeypatch.setenv('WHISK_SEARCH_DEPTH','1')
     calls=[]
     times=[]
     def choose(self,state,mark):
+        assert self.engine.time_limit==2.0
+        assert self.engine.max_depth==8
         calls.append((state.turn,mark))
         times.append(time.monotonic())
         occupied=state.board_occupancy()
@@ -729,10 +733,14 @@ def test_demo_uses_search_for_both_colors_from_the_first_move(monkeypatch):
             started=time.monotonic()
             ws.send_json({"type":"join","mode":"demo"})
             _recv_type(ws,"joined")
+            _recv_state_where(ws,lambda m:m['local_next_mark']=='X',max_messages=30)
+            assert time.monotonic()-started >= 2.0
             _recv_state_where(ws,lambda m:m["turn"]>=1,max_messages=30)
+            assert time.monotonic()-started >= 4.0
             assert calls[:2]==[(0,Mark.O),(0,Mark.X)]
-            assert times[0]-started >= 1.0
-            assert times[1]-times[0] >= 1.0
+            # Search starts during the pause instead of after an idle delay.
+            assert times[0]-started < 1.0
+            assert times[1]-times[0] >= 2.0
     finally:
         manager.reset()
 

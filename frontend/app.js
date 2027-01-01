@@ -414,11 +414,9 @@ function closeInstructionsModal() {
 
 function updateModePanels() {
   if (activeBotPlayerEl) {
-    const computerMode = modeChosen === MODE_HUMAN_VS_BOT || modeChosen === MODE_DEMO;
+    const computerMode = modeChosen === MODE_HUMAN_VS_BOT;
     activeBotPlayerEl.classList.toggle('hidden', !computerMode);
-    activeBotPlayerEl.textContent = modeChosen === MODE_DEMO
-      ? 'Search: O (blue) favours scoring; X (red) is balanced.'
-      : 'WhiskBot: Search player';
+    activeBotPlayerEl.textContent = 'WhiskBot: Search player';
   }
   const hideScores = !modeChosen;
   if (scoresCard) scoresCard.classList.toggle('hidden', hideScores);
@@ -1356,7 +1354,7 @@ function handleMessage(msg) {
 
       // Don’t overwrite explicit server info messages like “X has joined” or “You reset”
       // unless we’re in normal play flow.
-      if (!isScoreFlashActive && !msg.refresh && !isGameOver && (modeChosen || myMark !== 'O')) {
+      if (!isScoreFlashActive && (!msg.refresh || modeChosen === MODE_DEMO) && !isGameOver && (modeChosen || myMark !== 'O')) {
         setStatusMessage(computeTurnMessage());
       }
 
