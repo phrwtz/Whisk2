@@ -1051,6 +1051,11 @@ async def ws_endpoint(ws: WebSocket) -> None:
             del manager.players[mark]
             if not preserve_demo_state:
                 manager.state.pending[mark] = None
+            else:
+                # A cancelled to_thread search can still finish in its worker.
+                # Resume with fresh engines so that worker cannot share mutable
+                # search state with a newly connected viewer's tasks.
+                manager.demo_sessions.clear()
             if manager.mode in (MODE_HUMAN_VS_BOT, MODE_DEMO):
                 manager.cancel_bot_move_task()
                 manager.bot_pending_decision = None

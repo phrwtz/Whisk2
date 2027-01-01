@@ -950,6 +950,7 @@ def test_demo_preserves_hidden_first_choice_when_viewer_reconnects(monkeypatch):
             _recv_type(ws,'joined')
             _recv_state_where(ws,lambda state:state['local_next_mark']=='X')
         assert manager.state.pending[Mark.O]==(0,0)
+        assert manager.demo_sessions=={}
         with client.websocket_connect('/ws') as ws:
             ws.send_json({'type':'join','mode':'demo'})
             _recv_type(ws,'joined')
