@@ -1,6 +1,8 @@
 """Invitation metadata for a game hosted in this Python process."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import secrets
+import threading
+from typing import Callable, Optional
 from urllib.parse import urlencode
 
 
@@ -11,7 +13,19 @@ class Hosting:
     host_key: str = ''
     guest_key: str = ''
 
+    public_starter: Optional[Callable[[], str]] = None
+    _start_lock: object = field(default_factory=threading.Lock, repr=False)
+
+    def ensure_address(self):
+        with self._start_lock:
+            if not self.address:
+                if self.public_starter is None:
+                    raise RuntimeError('Internet invitations are unavailable. Restart Whisk using its launcher.')
+                self.address = self.public_starter().rstrip('/')
+        return self.address
+
     def configure(self, address):
+        self.public_starter = None
         self.enabled = True
         self.address = address.rstrip('/')
         self.host_key = secrets.token_urlsafe(24)

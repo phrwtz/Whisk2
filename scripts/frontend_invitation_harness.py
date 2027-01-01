@@ -50,9 +50,9 @@ def run_harness(base_url,browser_path=None):
             page.wait_for_function('ws && ws.readyState === WebSocket.OPEN')
             assert page.locator('#invitationWaiting').is_visible()
             assert not page.locator('#setup').is_visible()
-            assert 'Joining blue' in page.locator('#status').inner_text()
+            assert 'Joining O' in page.locator('#status').inner_text()
             socket=sockets[0]
-            socket.send(json.dumps({'type':'lobby','mode':'remote','players':{'O':'Blue','X':None}}))
+            socket.send(json.dumps({'type':'lobby','mode':'remote','players':{'O':'O','X':None}}))
             page.wait_for_function('launchAutoJoined')
             assert any(m['type']=='join' and m['invite_key']=='invitation-test' for m in outgoing)
             socket.send(json.dumps({'type':'joined','mark':'X'}))
@@ -60,7 +60,7 @@ def run_harness(base_url,browser_path=None):
             assert page.locator('#invitationWaiting').is_visible()
             assert not page.locator('#game').is_visible()
             socket.send(json.dumps({
-                'type':'state','turn':0,'mode':'remote','players':{'O':'Blue','X':'Red'},
+                'type':'state','turn':0,'mode':'remote','players':{'O':'O','X':'X'},
                 'pieces':[],'scores':{'O':0,'X':0},'pending':{'O':False,'X':False},
                 'game_over':False,'refresh':False,'highlight':[],
             }))
@@ -69,7 +69,10 @@ def run_harness(base_url,browser_path=None):
             assert page.locator('#board .cell').count()==64
             assert not page.locator('#invitationWaiting').is_visible()
             assert not page.locator('#setup').is_visible()
-            assert 'red' in page.locator('#status').inner_text()
+            assert 'You are X' in page.locator('#status').inner_text()
+            assert page.locator('#scores').inner_text() == 'O: 0\nX: 0'
+            assert 'blue' not in page.locator('#messages').inner_text().lower()
+            assert 'red' not in page.locator('#messages').inner_text().lower()
             assert not errors,errors
             print('PASS: mode choices stay hidden through the delayed handshake; the ready board replaces the waiting screen',flush=True)
 

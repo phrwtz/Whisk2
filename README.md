@@ -44,22 +44,22 @@ whisk2/
 
 ## Play from GitHub Pages or a local copy
 
-The GitHub Pages site distributes Whisk and opens games on the initiating computer. GitHub Pages is static hosting: a browser cannot start a Python process without an installed local launcher. On the host Mac, download **Whisk.zip** from the Pages site, unzip it, and open **Start Whisk.command** once. Python 3.10 or later must be available. The first launch installs dependencies and registers **Whisk Launcher** in `~/Applications`, enabling the `whisk://` mode buttons. Keep the downloaded Whisk folder in place, since the launcher points to it.
+The GitHub Pages site distributes Whisk and opens games on the initiating computer. GitHub Pages is static hosting: a browser cannot start a Python process without an installed local launcher. On the host Mac, download **Whisk.zip** from the Pages site, unzip it, and open **Start Whisk.command** once. Python 3.10 or later must be available. The first launch installs dependencies and registers **Whisk Launcher** in `~/Applications`, enabling the **Set up local server** button. Keep the downloaded Whisk folder in place, since the launcher points to it.
 
 When launched from the Pages site, the original browser tab shows a starting message and then switches to the local game. The launcher identifies that exact tab, so unrelated Whisk tabs are left alone. macOS may ask to allow Terminal to control the browser; allow that request to enable the same-tab handoff. Chrome, Safari, Edge, Brave, Chromium, Vivaldi, and Opera are supported. If the original tab was closed or browser access was denied, the launcher prints the local address in Terminal and does not open a duplicate tab.
 
-After that one-time setup, choose a mode on the Pages site or the locally opened game:
+After that one-time installation, click **Set up local server** on the Pages site and allow **Open Whisk Launcher**. The same tab shows game choices once the server is ready. Local play works offline; selecting Remote then creates the internet relay:
 
 - **Local (one computer)** opens a shared board. Blue (O) moves first; red (X) moves next. Each move is committed and shown immediately. There is no simultaneous reveal or move animation in this mode.
-- **Remote (two computers)** starts a server on blue’s computer and creates a temporary public HTTPS invitation through an HTTPS relay. Blue’s host window shows **Invite red** with a copyable link. Send that link to the second player, who opens it in any browser and joins automatically as red. The second player does not install Python or Whisk.
+- **Remote (two computers)** creates a temporary public HTTPS invitation through an HTTPS relay. O’s host window shows **Invite X** with a copyable link. Send that link to the second player, who opens it in any browser and joins automatically as X. The second player does not install Python or Whisk.
 - **Play Against Computer** runs the Search player locally. Blue is the human; red is the computer. The additional half-second bot pause remains in place.
-- **Demo** uses Search for both blue and red, starting with the first move.
+- **Demo** uses Search for both blue and red, starting with the first move. Every move waits at least one second.
 
-No player names are requested; scores and messages use Blue and Red. Remote moves remain private until both players move. The board and scores live in the Python process on blue’s computer, not on GitHub Pages or a hosted game backend. Nothing is persisted when that process stops.
+No player names are requested; Remote uses O and X, while other modes use Blue and Red. Remote moves remain private until both players move. The board and scores live in the Python process on O’s computer, not on GitHub Pages or a hosted game backend. Nothing is persisted when that process stops.
 
 Remote internet play uses **localhost.run** as an HTTPS transport relay, through the system OpenSSH client already included on macOS. It needs an internet connection but no relay account or router port forwarding. Whisk pins the relay’s published SSH host key and does not use your private SSH keys or SSH agent. The local server stays bound to loopback; only its game port is forwarded. Stop the host Terminal with Control-C to stop both the game and relay. Keep the host awake while playing. Free relay addresses are temporary and can rotate or expire; start Remote again if an invitation stops working. See the [relay documentation](https://localhost.run/docs) and [host-key verification](https://localhost.run/docs/security).
 
-The host window uses a private host key; invitations contain a separate red-player key. Red cannot take blue’s seat or change the game mode. Treat the invitation like a private game link. Opening it through HTTPS also carries the live game connection through WSS.
+The host window uses a private host key; invitations contain a separate X-player key. X cannot take O’s seat or change the game mode. Treat the invitation like a private game link. Opening it through HTTPS also carries the live game connection through WSS.
 
 ## Terminal launch
 
@@ -69,7 +69,7 @@ After dependencies are installed, run from the repository root:
 # Local game and mode picker (loopback only)
 .venv/bin/python -B scripts/run_local.py
 
-# Internet game: starts as blue and provides an HTTPS invitation for red
+# Internet game: starts as O and provides an HTTPS invitation for X
 .venv/bin/python -B scripts/run_local.py --mode remote
 
 # Shared-screen game: blue starts, then red, with immediate moves
@@ -147,7 +147,7 @@ WhiskBot always uses the Search engine. Click **Play Against Computer** to play 
 - **Local (one computer)**: blue and red share a screen; blue moves first and every move is shown immediately.
 - **Play Against Computer**: a human plays O against a locally computed X.
 - **Demo**: watch Search play both colors on this computer.
-- **Remote**: blue hosts the game locally and shares an HTTPS invitation with red.
+- **Remote**: O hosts the game locally and shares an HTTPS invitation with X.
 
 ---
 

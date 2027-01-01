@@ -225,7 +225,7 @@ def test_set_mode_requires_join_and_only_o_can_set_mode():
 
         ws_x.send_json({"type": "set_mode", "mode": "local"})
         err = _recv_type(ws_x, "error")
-        assert err["message"] == "Only blue can set mode."
+        assert err["message"] == "Only O can set mode."
 
     manager.reset()
 
@@ -480,7 +480,7 @@ def test_lobby_message_exposes_host_and_mode_before_join():
 
         with client.websocket_connect("/ws") as ws_guest:
             lobby_guest = _recv_type(ws_guest, "lobby")
-            assert lobby_guest["players"]["O"] == "Blue"
+            assert lobby_guest["players"]["O"] == "O"
             assert lobby_guest["mode"] == "remote"
 
     manager.reset()
@@ -501,7 +501,7 @@ def test_unjoined_client_gets_lobby_update_when_first_player_joins():
 
         # Waiting (not joined) client should be pushed an updated lobby view.
         lobby_update = _recv_type(ws_waiting, "lobby")
-        assert lobby_update["players"]["O"] == "Blue"
+        assert lobby_update["players"]["O"] == "O"
         assert lobby_update["mode"] == "remote"
 
     manager.reset()
@@ -716,18 +716,23 @@ def test_demo_uses_search_for_both_colors_from_the_first_move(monkeypatch):
     monkeypatch.setenv("WHISK_DEMO_DELAY_MIN_SEC", "0")
     monkeypatch.setenv("WHISK_DEMO_DELAY_MAX_SEC", "0")
     calls=[]
+    times=[]
     def choose(self,state,mark):
         calls.append((state.turn,mark))
+        times.append(time.monotonic())
         occupied=state.board_occupancy()
         row,col=next((r,c) for r in range(8) for c in range(8) if (r,c) not in occupied)
         return BotDecision(row,col,"search_test",[BotCandidate(row,col,1.0)])
     monkeypatch.setattr(SearchSession,"choose_decision",choose)
     try:
         with TestClient(app).websocket_connect("/ws") as ws:
+            started=time.monotonic()
             ws.send_json({"type":"join","mode":"demo"})
             _recv_type(ws,"joined")
             _recv_state_where(ws,lambda m:m["turn"]>=2,max_messages=30)
             assert calls[:2]==[(0,Mark.O),(1,Mark.X)]
+            assert times[0]-started >= 1.0
+            assert times[1]-times[0] >= 1.0
     finally:
         manager.reset()
 

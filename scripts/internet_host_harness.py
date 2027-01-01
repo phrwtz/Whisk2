@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start a temporary public game and check blue/red play over HTTPS and WSS.
+"""Start a temporary public game and check O/X play over HTTPS and WSS.
 Requires an internet connection and OpenSSH; stops its server and relay on exit.
 """
 import asyncio
@@ -14,7 +14,7 @@ import urllib.request
 import websockets
 
 root=Path(__file__).resolve().parents[1]
-proc=subprocess.Popen([str(root/'.venv/bin/python'),'-B',str(root/'scripts/run_local.py'),'--mode','remote','--no-browser','--port','0'],cwd='/tmp',stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+proc=subprocess.Popen([str(root/'.venv/bin/python'),'-B',str(root/'scripts/run_local.py'),'--setup','--no-browser','--port','0'],cwd='/tmp',stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
 try:
     lines=[]
     host_url=None
@@ -25,17 +25,18 @@ try:
         lines.append(line)
         if line.startswith('Whisk local address:'):
             host_url=line.split(': ',1)[1].strip()
-        if 'Internet invitation ready.' in line:
+        if 'Application startup complete.' in line:
             break
     assert host_url,lines
+    assert not any('Internet invitation ready.' in line for line in lines)
     local=urlsplit(host_url)
     host_key=parse_qs(local.query)['host'][0]
     origin=f'http://{local.netloc}'
-    print('PASS: host server and HTTPS tunnel started',flush=True)
+    print('PASS: setup server starts before mode selection, without an HTTPS tunnel',flush=True)
 
     async def receive(ws,kind,predicate=lambda m:True):
         for _ in range(30):
-            m=json.loads(await asyncio.wait_for(ws.recv(),20))
+            m=json.loads(await asyncio.wait_for(ws.recv(),50))
             if m['type']==kind and predicate(m):
                 return m
         raise AssertionError(kind)
@@ -46,7 +47,7 @@ try:
             await receive(uninvited,'lobby')
             await uninvited.send(json.dumps({'type':'join','mode':'remote','invite_key':'wrong'}))
             err=await receive(uninvited,'error')
-            assert 'Blue' in err['message']
+            assert 'O must start' in err['message']
         async with websockets.connect(f'ws://{local.netloc}/ws') as blue:
             await receive(blue,'lobby')
             await blue.send(json.dumps({'type':'join','mode':'remote','host_key':host_key}))
@@ -56,8 +57,8 @@ try:
             assert invitation.scheme=='https' and invitation.hostname.endswith(('.trycloudflare.com','.lhr.life','.localhost.run'))
             guest_key=parse_qs(invitation.query)['join'][0]
             state=await receive(blue,'state')
-            assert state['players']['O']=='Blue'
-            print('PASS: blue seat protected and public invitation generated',flush=True)
+            assert state['players']['O']=='O'
+            print('PASS: O seat protected and public invitation generated',flush=True)
             public=f'https://{invitation.netloc}'
             for i in range(20):
                 try:
@@ -80,8 +81,8 @@ try:
                 await red.send(json.dumps({'type':'join','mode':'remote','invite_key':guest_key}))
                 assert (await receive(red,'joined'))['mark']=='X'
                 state=await receive(red,'state')
-                assert state['players']=={'O':'Blue','X':'Red'}
-                await receive(blue,'state',lambda m:m['players']['X']=='Red')
+                assert state['players']=={'O':'O','X':'X'}
+                await receive(blue,'state',lambda m:m['players']['X']=='X')
                 await blue.send(json.dumps({'type':'move','row':0,'col':0}))
                 preview=await receive(blue,'state',lambda m:m['pending']['O'])
                 assert len(preview['pieces'])==1 and preview['pieces'][0]['mark']=='O'
@@ -95,10 +96,10 @@ try:
                 assert blue_state['pieces']==red_state['pieces']
                 assert {p['mark'] for p in red_state['pieces']}=={'O','X'}
                 assert blue_state['pending']=={'O':False,'X':False}
-                print('PASS: red joined over public WSS; both browsers received the same committed board',flush=True)
+                print('PASS: X joined over public WSS; both browsers received the same committed board',flush=True)
                 await red.send(json.dumps({'type':'set_mode','mode':'local'}))
-                assert (await receive(red,'error'))['message']=='Only blue can set mode.'
-                print('PASS: red cannot take control of the host mode',flush=True)
+                assert (await receive(red,'error'))['message']=='Only O can set mode.'
+                print('PASS: X cannot take control of the host mode',flush=True)
     asyncio.run(play())
 finally:
     proc.terminate()

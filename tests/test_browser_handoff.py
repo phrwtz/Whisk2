@@ -11,6 +11,7 @@ def test_launch_request_keeps_tab_identity_and_game_mode():
     assert args[1:]==['--mode','remote','--public','--return-tab',TOKEN,'--return-browser','chrome']
     args=launch_arguments(f'whisk://computer/?launch={TOKEN}&browser=safari')
     assert args[1:]==['--mode','human_vs_bot','--return-tab',TOKEN,'--return-browser','safari']
+    assert launch_arguments('whisk://setup')[1:] == ['--setup']
     assert '--return-tab' not in launch_arguments('whisk://local')
 
 

@@ -27,4 +27,7 @@ fi
 if [[ "$(uname -s)" == "Darwin" ]]; then
   .venv/bin/python -B scripts/install_launcher.py
 fi
+if [[ $# -eq 0 ]]; then
+  set -- --setup
+fi
 exec .venv/bin/python -B scripts/run_local.py "$@"

@@ -40,6 +40,7 @@ def main():
     parser.add_argument('--no-browser',action='store_true')
     parser.add_argument('--return-tab',help='Launch identifier of the browser tab to reuse')
     parser.add_argument('--return-browser',choices=('auto','chrome','safari','edge','brave','chromium','vivaldi','opera'),default='auto')
+    parser.add_argument('--setup',action='store_true',help='Start the server and show game choices; create an internet link only when Remote is selected')
     parser.add_argument('--public',action='store_true',help='Create an automatic HTTPS invitation for internet play')
     parser.add_argument('--lan',action='store_true',help='Allow a second computer to connect on the local network')
     parser.add_argument('--advertise-host',help='Reachable LAN IP or DNS name to use in the invitation')
@@ -86,7 +87,7 @@ def main():
         parameters={}
         if args.mode:
             parameters['mode']=args.mode
-        if args.lan or args.public:
+        if args.setup or args.lan or args.public:
             hosting.configure(f'http://{address}:{port}' if args.lan else '')
             parameters['host']=hosting.host_key
         url=f'http://127.0.0.1:{port}/'
@@ -97,20 +98,37 @@ def main():
 
         tunnel=None
 
+        def start_public():
+            nonlocal tunnel
+            from backend.app.tunnel import SshTunnel
+            binary = tunnel_binary or shutil.which('ssh')
+            if not binary:
+                raise RuntimeError('OpenSSH is needed for internet play.')
+            print('Creating the public HTTPS invitation link…',flush=True)
+            candidate = SshTunnel(binary,port)
+            try:
+                address = candidate.start()
+            except Exception:
+                candidate.stop()
+                raise
+            tunnel = candidate
+            print('Internet invitation ready. O’s host window will show the link.',flush=True)
+            return address
+
+        if args.setup:
+            hosting.public_starter = start_public
+
         class LocalServer(uvicorn.Server):
             async def startup(self,sockets=None):
                 nonlocal tunnel
                 await super().startup(sockets=sockets)
                 if self.started and args.public:
-                    from backend.app.tunnel import SshTunnel
-                    print('Creating the public HTTPS invitation link…',flush=True)
-                    tunnel=SshTunnel(tunnel_binary,port)
+                    hosting.public_starter = start_public
                     try:
-                        hosting.address=await asyncio.to_thread(tunnel.start)
+                        await asyncio.to_thread(hosting.ensure_address)
                     except Exception:
                         self.should_exit=True
                         raise
-                    print('Internet invitation ready. The host window will show the link after blue joins.',flush=True)
                 if self.started and not args.no_browser:
                     from scripts.browser_handoff import show_game
                     threading.Thread(target=show_game,args=(url,args.return_tab,args.return_browser),daemon=True).start()

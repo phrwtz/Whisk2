@@ -34,7 +34,7 @@ def test_host_owns_blue_and_invitation_joins_red(hosted):
     with hosted.websocket_connect('/ws') as stranger:
         receive(stranger,'lobby')
         stranger.send_json({'type':'join','mode':'remote','invite_key':hosting.guest_key})
-        assert 'Blue must start' in receive(stranger,'error')['message']
+        assert 'O must start' in receive(stranger,'error')['message']
         assert manager.players=={}
     with hosted.websocket_connect('/ws') as blue:
         receive(blue,'lobby')
@@ -43,7 +43,7 @@ def test_host_owns_blue_and_invitation_joins_red(hosted):
         assert joined['mark']=='O'
         assert parse_qs(urlsplit(joined['invitation']).query)['join']==[hosting.guest_key]
         assert hosting.host_key not in joined['invitation']
-        assert receive(blue,'state')['players']['O']=='Blue'
+        assert receive(blue,'state')['players']['O']=='O'
         with hosted.websocket_connect('/ws') as red:
             receive(red,'lobby')
             red.send_json({'type':'join','mode':'remote','invite_key':'wrong'})
@@ -51,8 +51,8 @@ def test_host_owns_blue_and_invitation_joins_red(hosted):
             assert list(manager.players)==['O']
             red.send_json({'type':'join','mode':'remote','invite_key':hosting.guest_key})
             assert receive(red,'joined')['mark']=='X'
-            assert receive(red,'state')['players']=={'O':'Blue','X':'Red'}
-            receive(blue,'state',lambda m:m['players']['X']=='Red')
+            assert receive(red,'state')['players']=={'O':'O','X':'X'}
+            receive(blue,'state',lambda m:m['players']['X']=='X')
             blue.send_json({'type':'move','row':0,'col':0})
             assert receive(blue,'state',lambda m:m['pending']['O'])['pieces'][0]['mark']=='O'
             assert len(manager.state.pieces['O'])==0
@@ -131,7 +131,7 @@ def test_hosted_game_survives_red_browser_refresh(hosted):
             receive(red,'lobby')
             red.send_json({'type':'join','mode':'remote','invite_key':hosting.guest_key})
             receive(red,'joined');receive(red,'state')
-            receive(blue,'state',lambda m:m['players']['X']=='Red')
+            receive(blue,'state',lambda m:m['players']['X']=='X')
             blue.send_json({'type':'move','row':0,'col':0})
             receive(blue,'state',lambda m:m['pending']['O'])
             red.send_json({'type':'move','row':1,'col':1})
@@ -146,3 +146,55 @@ def test_hosted_game_survives_red_browser_refresh(hosted):
             assert after['turn']==1
             assert after['pieces']==before['pieces']
             assert after['scores']==before['scores']
+
+
+def test_server_setup_defers_relay_until_authorized_remote_selection(hosted):
+    hosting.configure('')
+    starts=[]
+    def start():
+        starts.append(True)
+        return 'https://test.lhr.life'
+    hosting.public_starter=start
+    assert starts == []
+    with hosted.websocket_connect('/ws') as stranger:
+        receive(stranger,'lobby')
+        stranger.send_json({'type':'join','mode':'remote','invite_key':hosting.guest_key})
+        receive(stranger,'error')
+        assert starts == []
+    with hosted.websocket_connect('/ws') as local:
+        receive(local,'lobby')
+        local.send_json({'type':'join','mode':'local','host_key':hosting.host_key})
+        receive(local,'joined');receive(local,'state')
+        assert starts == []
+    with hosted.websocket_connect('/ws') as host:
+        receive(host,'lobby')
+        host.send_json({'type':'join','mode':'remote','host_key':hosting.host_key})
+        assert receive(host,'joined')['invitation'].startswith('https://test.lhr.life/?join=')
+        assert receive(host,'state')['players']['O']=='O'
+        assert starts == [True]
+        with hosted.websocket_connect('/ws') as guest:
+            receive(guest,'lobby')
+            guest.send_json({'type':'join','mode':'remote','invite_key':hosting.guest_key})
+            receive(guest,'joined')
+            assert receive(guest,'state')['players']=={'O':'O','X':'X'}
+        assert starts == [True]
+
+
+def test_failed_relay_leaves_mode_choices_available_and_can_retry(hosted):
+    hosting.configure('')
+    def fail():
+        raise RuntimeError('relay unavailable')
+    hosting.public_starter=fail
+    with hosted.websocket_connect('/ws') as host:
+        receive(host,'lobby')
+        host.send_json({'type':'join','mode':'remote','host_key':hosting.host_key})
+        assert 'Local, Computer, and Demo' in receive(host,'error')['message']
+        assert manager.players=={} and manager.mode is None
+        assert hosting.address==''
+        host.send_json({'type':'join','mode':'local','host_key':hosting.host_key})
+        receive(host,'joined')
+        assert receive(host,'state')['mode']=='local'
+        hosting.public_starter=lambda:'https://retry.lhr.life'
+        host.send_json({'type':'set_mode','mode':'remote'})
+        assert receive(host,'invitation')['url'].startswith('https://retry.lhr.life/')
+        assert receive(host,'state')['players']['O']=='O'

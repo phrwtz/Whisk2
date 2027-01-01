@@ -43,33 +43,35 @@ def run_harness(browser_path=None):
                 base=f'http://127.0.0.1:{server.server_port}/'
                 original=base+'#original-section'
                 page.goto(original)
-                page.click('#remoteBtn')
+                assert page.locator('#serverSetup').is_visible()
+                assert not page.locator('#modePicker').is_visible()
+                page.click('#startServerBtn')
                 request=urlsplit(page.evaluate('window.__requestedWhiskURL'))
                 query=parse_qs(request.query)
                 token=query['launch'][0]
-                assert request.scheme=='whisk' and request.netloc=='remote'
+                assert request.scheme=='whisk' and request.netloc=='setup'
                 assert re.fullmatch('[a-f0-9]{32}',token)
                 assert query['browser']==['chrome']
                 assert page.url.endswith('#whisk-launch='+token)
                 assert len(context.pages)==1
                 assert page.locator('#invitationWaiting').is_visible()
-                assert 'This tab will switch to your game' in page.locator('#invitationWaitingMessage').inner_text()
+                assert 'This tab will show the game choices' in page.locator('#invitationWaitingMessage').inner_text()
                 assert not page.locator('#setup').is_visible()
-                print('PASS: Remote tags the existing tab and shows its starting screen without creating a second tab',flush=True)
+                print('PASS: opening page offers server setup before game choices and reuses the same tab',flush=True)
                 page.click('#cancelHostLaunchBtn')
                 assert page.url==original
-                assert page.locator('#setup').is_visible()
+                assert page.locator('#serverSetup').is_visible()
                 assert page.locator('#botEngine').count()==0
-                page.click('#humanVsBotBtn')
+                page.click('#startServerBtn')
                 request=urlsplit(page.evaluate('window.__requestedWhiskURL'))
                 second=parse_qs(request.query)['launch'][0]
-                assert request.netloc=='computer'
+                assert request.netloc=='setup'
                 assert second!=token
                 assert len(context.pages)==1
                 page.click('#cancelHostLaunchBtn')
                 assert page.url==original
                 assert not errors,errors
-                print('PASS: cancel restores the original tab, and computer play launches without a player selector',flush=True)
+                print('PASS: cancel restores server setup and allows a fresh launch',flush=True)
             finally:
                 browser.close()
     finally:

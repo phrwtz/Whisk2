@@ -14,6 +14,11 @@
   </script>
   <style>
     #invitationWaiting { display: none; }
+    html:not(.server-ready) #setup,
+    html:not(.server-ready) #game { display: none !important; }
+    html.server-ready #serverSetup,
+    html.joining-invitation #serverSetup,
+    html.launching-host #serverSetup { display: none !important; }
     html.joining-invitation #setup,
     html.joining-invitation #game,
     html.launching-host #setup,
@@ -22,6 +27,7 @@
     html.launching-host #invitationWaiting { display: block; }
   </style>
   <!-- WHISK_RUNTIME -->
+  <script>if (window.WHISK_RUNTIME && window.WHISK_RUNTIME.local) document.documentElement.classList.add('server-ready');</script>
   <link rel="stylesheet" href="./static/styles.css" />
 </head>
 <body>
@@ -34,18 +40,20 @@
 
   <section id="invitationWaiting" class="card" role="status" aria-live="polite" aria-busy="true">
     <h2 id="connectionWaitingTitle">Please wait…</h2>
-    <p id="invitationWaitingMessage">Joining blue’s game. You’ll play as red. The board will appear as soon as the connection is ready.</p>
-    <button id="cancelHostLaunchBtn" class="ui-btn hidden" type="button">Back to game choices</button>
+    <p id="invitationWaitingMessage">Joining O’s game. You’ll play as X. The board will appear as soon as the connection is ready.</p>
+    <button id="cancelHostLaunchBtn" class="ui-btn hidden" type="button">Back to server setup</button>
+  </section>
+
+  <section id="serverSetup" class="card">
+    <h2>Start Whisk on this computer</h2>
+    <p>All game modes use a local server. Allow Whisk Launcher to start it, then choose how you want to play.</p>
+    <p>First time on this Mac? <a href="./Whisk.zip">Download Whisk</a>, unzip it, and open <strong>Start Whisk.command</strong> once to install the launcher.</p>
+    <button id="startServerBtn" class="ui-btn" type="button">Set up local server</button>
+    <p>When your browser asks, choose <strong>Open Whisk Launcher</strong>. Keep the server window open while playing.</p>
   </section>
 
   <section id="setup" class="card">
     <h2>Choose a game</h2>
-    <div id="launcherHelp" class="hidden">
-      <p>Games run on the initiating computer. First download Whisk, unzip it, and open <strong>Start Whisk.command</strong> once to enable browser launch links on this Mac.</p>
-      <p><a href="./Whisk.zip">Download Whisk for local hosting</a></p>
-      <p>Then choose a mode below and allow your browser to open Whisk Launcher. Remote creates a public HTTPS invitation so red can join over the internet. The game stays on blue’s computer.</p>
-    </div>
-
     <p id="modeLabel"><strong>Choose Mode:</strong></p>
     <div id="modePicker">
       <button id="localBtn" class="ui-btn" type="button">Local (one computer)</button>
@@ -64,9 +72,9 @@
 
   <main class="hidden" id="game">
     <section id="invitationCard" class="card hidden">
-      <h2>Invite red</h2>
-      <p>You are blue. Send this link to the second player, who will be red. Keep this computer and its game server running.</p>
-      <input id="invitationLink" readonly aria-label="Invitation link for red" />
+      <h2>Invite X</h2>
+      <p>You are O. Send this link to the second player, who will be X. Keep this computer and its game server running.</p>
+      <input id="invitationLink" readonly aria-label="Invitation link for X" />
       <button id="copyInvitationBtn" class="ui-btn" type="button">Copy link</button>
       <p id="invitationStatus">Keep the host and its HTTPS relay running. If the temporary link expires, start Remote again for a new invitation.</p>
     </section>
@@ -114,6 +122,6 @@
     </div>
   </section>
 
-  <script src="./static/app.js?v=search-only-1"></script>
+  <script src="./static/app.js?v=server-first-1"></script>
 </body>
 </html>

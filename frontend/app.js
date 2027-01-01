@@ -14,6 +14,7 @@ IMPORTANT (new simplified model):
 */
 
 const runtime = window.WHISK_RUNTIME || { local: false, remote: false };
+if (runtime.local) document.documentElement.classList.add('server-ready');
 const launchParameters = new URLSearchParams(window.location.search);
 let launchAutoJoined = false;
 for (const key of ['host', 'join']) {
@@ -36,14 +37,12 @@ function finishInvitationWait() {
   waitingForInvitation = false;
   if (invitationWaitingEl) invitationWaitingEl.setAttribute('aria-busy', 'false');
   document.documentElement.classList.remove('joining-invitation');
-  statusEl.textContent = 'Connected. You are red.';
+  statusEl.textContent = 'Connected. You are X.';
 }
 
 const invitationCard = document.getElementById('invitationCard');
 const invitationLink = document.getElementById('invitationLink');
 const invitationStatus = document.getElementById('invitationStatus');
-const launcherHelp = document.getElementById('launcherHelp');
-if (launcherHelp) launcherHelp.classList.toggle('hidden', !!runtime.local);
 
 function showInvitation(url) {
   if (!invitationCard || !url) return;
@@ -70,14 +69,14 @@ function cancelHostLaunch() {
   hostLaunchPending = null;
   document.documentElement.classList.remove('launching-host');
   document.getElementById('cancelHostLaunchBtn').classList.add('hidden');
-  statusEl.textContent = runtime.local ? 'Connected.' : 'Choose a mode to start Whisk on your computer.';
+  statusEl.textContent = runtime.local ? 'Connected.' : 'Set up the local server to start Whisk.';
   setStatusMessage('Choose a game.');
 }
 
-function launchOnThisComputer(mode) {
+function launchOnThisComputer(mode = 'setup') {
   if (hostLaunchPending) return;
   const action = mode === 'human_vs_bot' ? 'computer' : mode;
-  if (!['local', 'remote', 'computer', 'demo'].includes(action)) return;
+  if (!['setup', 'local', 'remote', 'computer', 'demo'].includes(action)) return;
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   const launchID = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
   const originalURL = window.location.href;
@@ -85,8 +84,8 @@ function launchOnThisComputer(mode) {
   taggedURL.hash = `whisk-launch=${launchID}`;
   window.history.replaceState(null, '', taggedURL);
   hostLaunchPending = { launchID, originalURL };
-  document.getElementById('connectionWaitingTitle').textContent = 'Starting your game…';
-  invitationWaitingMessageEl.textContent = 'Please wait while Whisk starts on your computer. This tab will switch to your game when it is ready. Allow Terminal to control your browser if macOS asks.';
+  document.getElementById('connectionWaitingTitle').textContent = 'Starting your server…';
+  invitationWaitingMessageEl.textContent = 'Please wait while Whisk starts on your computer. This tab will show the game choices when it is ready. Allow Terminal to control your browser if macOS asks.';
   invitationWaitingEl.setAttribute('aria-busy', 'true');
   document.getElementById('cancelHostLaunchBtn').classList.remove('hidden');
   document.documentElement.classList.add('launching-host');
@@ -191,7 +190,7 @@ const REMOTE_INSTRUCTIONS = [
   'The game ends when either player gets 50 or more points.',
   "Neither player can get more than 5 icons in a row due to a unique feature of Whisk: when a player places a sixth icon on the board, the oldest icon disappears, leaving just the five most recent ones. As a visual reminder of this, the icons will fade progressively as new ones are placed.",
   "You are now playing the game in remote mode, meaning that the players are on two different computers and cannot see each other's screen. Whisk takes advantage of this fact to eliminate the advantage that the first player often enjoys in a game of this kind and has the players move, in effect, simultaneously. The first player to make a move sees that move as expected but the second player's screen is not updated until they have made a move. If the second player clicks on the same square that the first player chose, that results in an error message and the player can try again.",
-  'The host is blue; the invited player is red.',
+  'The host is O; the invited player is X.',
 ];
 
 const BOT_INSTRUCTIONS = [
@@ -241,7 +240,7 @@ function updateJoinButtonState() {
   const mode = instructionsMode();
   joinBtn.classList.toggle('hidden', !mode || !!myMark);
   joinBtn.disabled = !mode;
-  joinBtn.textContent = mode === MODE_REMOTE && lobbyHostName ? 'Join as red' : 'Start game';
+  joinBtn.textContent = mode === MODE_REMOTE && lobbyHostName ? 'Join as X' : 'Start game';
   updateInstructionsButtonState();
 }
 
@@ -339,19 +338,20 @@ function scheduleDemoReconnect() {
 }
 
 function playerName(mark, fallback) {
+  if ((modeChosen || selectedJoinMode || lobbyMode) === MODE_REMOTE) return mark === 'O' || mark === 'X' ? mark : fallback;
   return mark === 'O' ? 'Blue' : mark === 'X' ? 'Red' : fallback;
 }
 
 function setScoresUI() {
   if (!scoresEl) return;
-  scoresEl.textContent = modeChosen ? `Blue: ${scores?.O ?? 0}\nRed: ${scores?.X ?? 0}` : '';
+  scoresEl.textContent = modeChosen ? `${playerName('O')}: ${scores?.O ?? 0}\n${playerName('X')}: ${scores?.X ?? 0}` : '';
 }
 
 function updatePreJoinSetupNotice() {
   if (myMark || !setupNoticeEl) return;
   const mode = instructionsMode();
   if (mode === MODE_LOCAL) setStatusMessage('Blue moves first. Each move is shown immediately.');
-  else if (mode === MODE_REMOTE) setStatusMessage(lobbyHostName ? 'Join as red to play blue.' : 'Start a game as blue and invite red.');
+  else if (mode === MODE_REMOTE) setStatusMessage(lobbyHostName ? 'Join as X to play O.' : 'Start a game as O and invite X.');
 }
 
 function updatePreJoinSetupLayout() {
@@ -474,9 +474,9 @@ function computeTurnMessage() {
   if (!oppPresent) {
     const youMoved = (myMark === 'O') ? !!pendingFlags.O : !!pendingFlags.X;
     if (youMoved) {
-      return "Waiting for red's move.";
+      return `Waiting for ${oppName}’s move.`;
     }
-    return `Welcome ${youName}! Waiting for red to join.`;
+    return `Welcome ${youName}! Waiting for ${oppName} to join.`;
   }
 
   const youMoved = (myMark === 'O') ? !!pendingFlags.O : !!pendingFlags.X;
@@ -904,7 +904,7 @@ function setMode(mode) {
   }
 
   if (myMark !== 'O') {
-    setStatusMessage('Only blue can choose the mode.');
+    setStatusMessage(`Only ${playerName('O')} can choose the mode.`);
     return;
   }
 
@@ -928,6 +928,7 @@ function join(mode = null) {
   if (normalizedMode === MODE_HUMAN_VS_BOT && Number.isFinite(botSeed)) {
     payload.bot_seed = Math.trunc(botSeed);
   }
+  if (normalizedMode === MODE_REMOTE && !inviteKey) setStatusMessage('Creating your internet invitation… Please wait.');
   send(payload);
 }
 
@@ -968,7 +969,7 @@ function connect() {
     if (ws !== socket) return;
     clearDemoReconnectTimer();
     demoReconnectAttempts = 0;
-    statusEl.textContent = waitingForInvitation ? 'Joining blue’s game…' : 'Connected.';
+    statusEl.textContent = waitingForInvitation ? 'Joining O’s game…' : 'Connected.';
     startWsHeartbeat();
     send({ type: 'lobby' });
     if (demoAutoRejoinPending) {
@@ -996,7 +997,7 @@ function connect() {
       scheduleDemoReconnect();
       return;
     }
-    updateInvitationWait('The connection was interrupted. Please refresh this invitation, and make sure blue’s game server is still running.');
+    updateInvitationWait('The connection was interrupted. Please refresh this invitation, and make sure O’s game server is still running.');
     statusEl.textContent = 'Disconnected. Refresh to reconnect.';
     setStatusMessage('Disconnected. Refresh to reconnect.');
   });
@@ -1074,7 +1075,7 @@ function handleMessage(msg) {
       break;
 
     case 'error':
-      updateInvitationWait(`Unable to join: ${msg.message} Please ask blue for a fresh invitation link.`);
+      updateInvitationWait(`Unable to join: ${msg.message} Please ask O for a fresh invitation link.`);
       setStatusMessage(`Error: ${msg.message}`);
       break;
 
@@ -1329,6 +1330,7 @@ function handleMessage(msg) {
 }
 
 // Wire up UI
+document.getElementById('startServerBtn').addEventListener('click', () => launchOnThisComputer());
 joinBtn.addEventListener('click', () => {
   if (joinBtn.disabled || !(selectedJoinMode || lobbyMode)) return;
   join(selectedJoinMode || lobbyMode);
@@ -1373,11 +1375,11 @@ const copyInvitationBtn = document.getElementById('copyInvitationBtn');
 if (copyInvitationBtn) copyInvitationBtn.addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(invitationLink.value);
-    invitationStatus.textContent = 'Link copied. Send it to red.';
+    invitationStatus.textContent = 'Link copied. Send it to X.';
   } catch (_) {
     invitationLink.select();
-    invitationStatus.textContent = 'Select and copy the invitation link, then send it to red.';
+    invitationStatus.textContent = 'Select and copy the invitation link, then send it to X.';
   }
 });
 if (runtime.local) connect();
-else statusEl.textContent = 'Choose a mode to start Whisk on your computer.';
+else statusEl.textContent = 'Set up the local server to start Whisk.';

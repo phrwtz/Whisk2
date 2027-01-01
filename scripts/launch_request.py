@@ -8,7 +8,7 @@ import shlex
 from urllib.parse import parse_qs,urlsplit
 
 ROOT=Path(__file__).resolve().parents[1]
-ACTIONS={'remote':'remote','local':'local','computer':'human_vs_bot','demo':'demo'}
+ACTIONS={'setup':None,'remote':'remote','local':'local','computer':'human_vs_bot','demo':'demo'}
 BROWSERS={'chrome','safari','edge','brave','chromium','vivaldi','opera','auto'}
 
 
@@ -21,7 +21,8 @@ def launch_arguments(url):
     if set(query)-{'launch','browser'} or any(len(v)!=1 for v in query.values()):
         raise ValueError('Unrecognized Whisk launch parameters')
     mode=ACTIONS[parsed.netloc]
-    args=[str(ROOT/'Start Whisk.command'),'--mode',mode]
+    args=[str(ROOT/'Start Whisk.command')]
+    args += ['--setup'] if mode is None else ['--mode',mode]
     if mode=='remote':
         args.append('--public')
     if 'launch' in query:

@@ -312,9 +312,9 @@ async def broadcast_pending_flags() -> None:
 
 def game_over_message(winner: Optional[str]) -> str:
     if winner == "O":
-        return "Game over. Blue wins!"
+        return "Game over. O wins!" if manager.mode == MODE_REMOTE else "Game over. Blue wins!"
     if winner == "X":
-        return "Game over. Red wins!"
+        return "Game over. X wins!" if manager.mode == MODE_REMOTE else "Game over. Red wins!"
     return "Game over. It's a tie!"
 
 
@@ -522,8 +522,8 @@ async def maybe_schedule_demo_move() -> None:
     if manager.bot_session is None:
         manager.bot_session = create_bot_session(seed=manager.bot_seed)
 
-    delay_min = _env_float("WHISK_DEMO_DELAY_MIN_SEC", 0.5, min_value=0.0, max_value=10.0)
-    delay_max = _env_float("WHISK_DEMO_DELAY_MAX_SEC", 1.5, min_value=0.0, max_value=30.0)
+    delay_min = _env_float("WHISK_DEMO_DELAY_MIN_SEC", 1.0, min_value=1.0, max_value=10.0)
+    delay_max = _env_float("WHISK_DEMO_DELAY_MAX_SEC", 1.5, min_value=1.0, max_value=30.0)
     if delay_max < delay_min:
         delay_max = delay_min
     decision_timeout_sec = _env_float(
@@ -675,13 +675,21 @@ async def ws_endpoint(ws: WebSocket) -> None:
                 requested_mode = normalize_mode(msg.get("mode"))
                 requested_local_x_name = "Red"
 
+                # The host alone may open a relay, after selecting Remote.
+                if (requested_mode == MODE_REMOTE and hosting.enabled and not hosting.address
+                        and hosting.check(msg, is_host=True)):
+                    try:
+                        await asyncio.to_thread(hosting.ensure_address)
+                    except Exception:
+                        await manager.send(ws, {"type": "error", "message": "Could not create the internet invitation. Check your internet connection and choose Remote again. Local, Computer, and Demo are still available."})
+                        continue
                 manager.prune_disconnected()
                 if hosting.enabled:
                     expects_host = Mark.O not in manager.players
                     if not hosting.check(msg, is_host=expects_host):
                         await manager.send(ws, {"type": "error", "message": (
-                            "Blue must start this game from the host window." if expects_host
-                            else "Use the invitation link from blue to join as red."
+                            "O must start this game from the host window." if expects_host
+                            else "Use the invitation link from O to join as X."
                         )})
                         continue
                 if (
@@ -769,7 +777,7 @@ async def ws_endpoint(ws: WebSocket) -> None:
                         })
                         continue
 
-                name = "Blue" if mark == Mark.O else "Red"
+                name = mark.value if manager.mode == MODE_REMOTE else ("Blue" if mark == Mark.O else "Red")
                 manager.players[mark] = PlayerConn(ws=ws, name=name, mark=mark)
                 if mark == Mark.O and manager.mode == MODE_LOCAL:
                     manager.local_player_names[Mark.O] = name
@@ -808,7 +816,7 @@ async def ws_endpoint(ws: WebSocket) -> None:
                     await manager.send(ws, {"type": "error", "message": "You must join first."})
                     continue
                 if mark != Mark.O:
-                    await manager.send(ws, {"type": "error", "message": "Only blue can set mode."})
+                    await manager.send(ws, {"type": "error", "message": "Only O can set mode." if manager.mode == MODE_REMOTE else "Only blue can set mode."})
                     continue
 
                 mode = normalize_mode(msg.get("mode"))
@@ -822,7 +830,15 @@ async def ws_endpoint(ws: WebSocket) -> None:
                     )
                     continue
 
+                if mode == MODE_REMOTE and hosting.enabled and not hosting.address:
+                    try:
+                        await asyncio.to_thread(hosting.ensure_address)
+                    except Exception:
+                        await manager.send(ws, {"type": "error", "message": "Could not create the internet invitation. Check your connection and try again."})
+                        continue
                 manager.mode = mode
+                for player_mark, player in manager.players.items():
+                    player.name = player_mark.value if mode == MODE_REMOTE else ("Blue" if player_mark == Mark.O else "Red")
                 if mode in (MODE_HUMAN_VS_BOT, MODE_DEMO):
                     manager.bot_seed = parse_bot_seed(msg.get("bot_seed"), manager.bot_seed)
                     manager.bot_turn_nonce += 1
