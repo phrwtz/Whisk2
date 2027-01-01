@@ -539,7 +539,7 @@ async def maybe_schedule_demo_move() -> None:
     if moving_mark not in manager.demo_sessions:
         seed = (manager.bot_seed + (104729 if moving_mark == Mark.X else 0)) % BOT_SEED_MOD
         manager.demo_sessions[moving_mark] = create_bot_session(
-            seed=seed, own_score_weight=1.1 if moving_mark == Mark.O else 1.0,
+            seed=seed, own_score_weight=1.0,
             time_limit=DEMO_THINK_SECONDS, max_depth=8
         )
     session = manager.demo_sessions[moving_mark]

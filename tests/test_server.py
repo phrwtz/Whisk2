@@ -948,7 +948,7 @@ def test_demo_hides_current_moves_and_scores_in_separate_player_sessions(monkeyp
             assert manager.state.turn==1 and not manager.state.board_occupancy()
             _recv_state_where(ws,lambda state:state['turn']==3)
             assert len(snapshots)==4 and len(retries)==2
-            assert snapshots[0][0].engine.own_score_weight==1.1
+            assert snapshots[0][0].engine.own_score_weight==1.0
             assert snapshots[1][0].engine.own_score_weight==1.0
             for a,b in ((snapshots[0],snapshots[1]),(snapshots[2],snapshots[3])):
                 assert a[0] is not b[0]
