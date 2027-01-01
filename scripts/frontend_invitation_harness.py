@@ -26,7 +26,7 @@ def run_harness(base_url,browser_path=None):
         try:
             context=browser.new_context()
             page=context.new_page()
-            page.route('**/static/app.js',lambda route:route.abort())
+            page.route('**/static/app.js*',lambda route:route.abort())
             page.goto(base_url+'/?join=invitation-test')
             assert page.locator('#invitationWaiting').is_visible()
             assert 'Please wait' in page.locator('#invitationWaiting').inner_text()
@@ -73,7 +73,7 @@ def run_harness(base_url,browser_path=None):
             assert not errors,errors
             print('PASS: mode choices stay hidden through the delayed handshake; the ready board replaces the waiting screen',flush=True)
 
-            page.route('**/static/app.js',lambda route:route.abort())
+            page.route('**/static/app.js*',lambda route:route.abort())
             page.reload()
             assert '?' not in page.url
             assert page.locator('#invitationWaiting').is_visible()

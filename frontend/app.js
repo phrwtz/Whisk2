@@ -51,14 +51,50 @@ function showInvitation(url) {
   invitationCard.classList.remove('hidden');
 }
 
+function launchBrowser() {
+  const agent = navigator.userAgent;
+  if (/Edg\//.test(agent)) return 'edge';
+  if (/OPR\//.test(agent)) return 'opera';
+  if (/Vivaldi\//.test(agent)) return 'vivaldi';
+  if (navigator.brave) return 'brave';
+  if (/Chromium\//.test(agent)) return 'chromium';
+  if (/Chrome\//.test(agent)) return 'chrome';
+  if (/Safari\//.test(agent) && !/Firefox\//.test(agent)) return 'safari';
+  return 'auto';
+}
+
+let hostLaunchPending = null;
+function cancelHostLaunch() {
+  if (!hostLaunchPending) return;
+  window.history.replaceState(null, '', hostLaunchPending.originalURL);
+  hostLaunchPending = null;
+  document.documentElement.classList.remove('launching-host');
+  document.getElementById('cancelHostLaunchBtn').classList.add('hidden');
+  statusEl.textContent = runtime.local ? 'Connected.' : 'Choose a mode to start Whisk on your computer.';
+  setStatusMessage('Choose a game.');
+}
+
 function launchOnThisComputer(mode) {
+  if (hostLaunchPending) return;
   const action = mode === 'human_vs_bot'
     ? (document.getElementById('botEngine').value === 'legacy' ? 'computer-legacy' : 'computer')
     : mode;
   if (!['local', 'remote', 'computer', 'computer-legacy', 'demo'].includes(action)) return;
-  if (launcherHelp) launcherHelp.classList.remove('hidden');
-  setStatusMessage('Opening Whisk on this computer. If nothing opens, download Whisk and run Start Whisk.command once, then try again.');
-  window.location.href = `whisk://${action}`;
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  const launchID = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  const originalURL = window.location.href;
+  const taggedURL = new URL(originalURL);
+  taggedURL.hash = `whisk-launch=${launchID}`;
+  window.history.replaceState(null, '', taggedURL);
+  hostLaunchPending = { launchID, originalURL };
+  document.getElementById('connectionWaitingTitle').textContent = 'Starting your game…';
+  invitationWaitingMessageEl.textContent = 'Please wait while Whisk starts on your computer. This tab will switch to your game when it is ready. Allow Terminal to control your browser if macOS asks.';
+  invitationWaitingEl.setAttribute('aria-busy', 'true');
+  document.getElementById('cancelHostLaunchBtn').classList.remove('hidden');
+  document.documentElement.classList.add('launching-host');
+  statusEl.textContent = 'Starting Whisk…';
+  const query = new URLSearchParams({ launch: launchID, browser: launchBrowser() });
+  window.location.href = `whisk://${action}?${query}`;
 }
 
 const statusEl = document.getElementById('status');
@@ -1344,6 +1380,7 @@ updatePreJoinSetupNotice();
 updateJoinButtonState();
 updateInstructionsButtonState();
 renderBotAnalysisPanel();
+document.getElementById('cancelHostLaunchBtn').addEventListener('click', cancelHostLaunch);
 const copyInvitationBtn = document.getElementById('copyInvitationBtn');
 if (copyInvitationBtn) copyInvitationBtn.addEventListener('click', async () => {
   try {

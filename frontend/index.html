@@ -15,8 +15,11 @@
   <style>
     #invitationWaiting { display: none; }
     html.joining-invitation #setup,
-    html.joining-invitation #game { display: none !important; }
-    html.joining-invitation #invitationWaiting { display: block; }
+    html.joining-invitation #game,
+    html.launching-host #setup,
+    html.launching-host #game { display: none !important; }
+    html.joining-invitation #invitationWaiting,
+    html.launching-host #invitationWaiting { display: block; }
   </style>
   <!-- WHISK_RUNTIME -->
   <link rel="stylesheet" href="./static/styles.css" />
@@ -30,8 +33,9 @@
   </header>
 
   <section id="invitationWaiting" class="card" role="status" aria-live="polite" aria-busy="true">
-    <h2>Please wait…</h2>
+    <h2 id="connectionWaitingTitle">Please wait…</h2>
     <p id="invitationWaitingMessage">Joining blue’s game. You’ll play as red. The board will appear as soon as the connection is ready.</p>
+    <button id="cancelHostLaunchBtn" class="ui-btn hidden" type="button">Back to game choices</button>
   </section>
 
   <section id="setup" class="card">
@@ -116,6 +120,6 @@
     </div>
   </section>
 
-  <script src="./static/app.js"></script>
+  <script src="./static/app.js?v=same-tab-1"></script>
 </body>
 </html>

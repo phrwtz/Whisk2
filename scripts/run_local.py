@@ -12,7 +12,6 @@ import shutil
 import sys
 import threading
 from urllib.parse import urlencode
-import webbrowser
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
@@ -39,12 +38,18 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port',type=int,default=8000)
     parser.add_argument('--no-browser',action='store_true')
+    parser.add_argument('--return-tab',help='Launch identifier of the browser tab to reuse')
+    parser.add_argument('--return-browser',choices=('auto','chrome','safari','edge','brave','chromium','vivaldi','opera'),default='auto')
     parser.add_argument('--public',action='store_true',help='Create an automatic HTTPS invitation for internet play')
     parser.add_argument('--lan',action='store_true',help='Allow a second computer to connect on the local network')
     parser.add_argument('--advertise-host',help='Reachable LAN IP or DNS name to use in the invitation')
     parser.add_argument('--bot-engine',choices=('search','legacy'))
     parser.add_argument('--mode',choices=('local','remote','human_vs_bot','demo'))
     args=parser.parse_args()
+    if args.return_tab:
+        import re
+        if not re.fullmatch('[a-f0-9]{32}',args.return_tab):
+            parser.error('invalid return-tab identifier')
     if not 0 <= args.port <= 65535:
         parser.error('port must be between 0 and 65535')
     if args.mode == 'remote' and not args.lan:
@@ -114,7 +119,8 @@ def main():
                         raise
                     print('Internet invitation ready. The host window will show the link after blue joins.',flush=True)
                 if self.started and not args.no_browser:
-                    threading.Thread(target=webbrowser.open,args=(url,),daemon=True).start()
+                    from scripts.browser_handoff import show_game
+                    threading.Thread(target=show_game,args=(url,args.return_tab,args.return_browser),daemon=True).start()
 
         try:
             LocalServer(uvicorn.Config('backend.app.main:app',host=bind_host,port=port)).run(sockets=[listener])

@@ -24,7 +24,7 @@ def install(destination=None, register=True):
     info = destination/'Contents/Info.plist'
     if info.exists():
         metadata = plistlib.loads(info.read_bytes())
-        if metadata.get('WhiskProjectPath') == str(ROOT) and metadata.get('WhiskLauncherRevision') == 2:
+        if metadata.get('WhiskProjectPath') == str(ROOT) and metadata.get('WhiskLauncherRevision') == 3:
             verification = subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(destination)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if verification.returncode:
                 subprocess.run(['/usr/bin/codesign', '--force', '--deep', '--sign', '-', str(destination)], check=True)
@@ -35,24 +35,10 @@ def install(destination=None, register=True):
             raise RuntimeError(f'{destination} is not a managed Whisk launcher. Choose a different --output.')
     destination.parent.mkdir(parents=True, exist_ok=True)
     launcher = applescript_string(ROOT/'Start Whisk.command')
+    python = applescript_string(ROOT/'.venv/bin/python')
+    request_handler = applescript_string(ROOT/'scripts/launch_request.py')
     source = '''on open location targetURL
-    set selectedEngine to "search"
-    if targetURL is "whisk://remote" or targetURL is "whisk://remote/" then
-        set selectedMode to "remote"
-    else if targetURL is "whisk://local" or targetURL is "whisk://local/" then
-        set selectedMode to "local"
-    else if targetURL is "whisk://computer" or targetURL is "whisk://computer/" then
-        set selectedMode to "human_vs_bot"
-    else if targetURL is "whisk://computer-legacy" or targetURL is "whisk://computer-legacy/" then
-        set selectedMode to "human_vs_bot"
-        set selectedEngine to "legacy"
-    else if targetURL is "whisk://demo" or targetURL is "whisk://demo/" then
-        set selectedMode to "demo"
-    else
-        return
-    end if
-    set launchCommand to quoted form of LAUNCHER_PATH & " --mode " & selectedMode & " --bot-engine " & selectedEngine
-    if selectedMode is "remote" then set launchCommand to launchCommand & " --public"
+    set launchCommand to do shell script (quoted form of PYTHON_PATH & " -B " & quoted form of HANDLER_PATH & " " & quoted form of targetURL)
     tell application "Terminal"
         activate
         do script launchCommand
@@ -65,14 +51,14 @@ on run
         do script launchCommand
     end tell
 end run
-'''.replace('LAUNCHER_PATH', launcher)
+'''.replace('LAUNCHER_PATH', launcher).replace('PYTHON_PATH', python).replace('HANDLER_PATH', request_handler)
     with tempfile.TemporaryDirectory(prefix='whisk-link-') as directory:
         script = Path(directory)/'launcher.applescript'
         script.write_text(source)
         subprocess.run(['/usr/bin/osacompile','-o',str(destination),str(script)],check=True)
     metadata = plistlib.loads(info.read_bytes())
     metadata.update(CFBundleIdentifier='org.whisk.local-launcher', CFBundleName='Whisk Launcher',
-                    WhiskProjectPath=str(ROOT), WhiskLauncherRevision=2,
+                    WhiskProjectPath=str(ROOT), WhiskLauncherRevision=3,
                     CFBundleURLTypes=[{'CFBundleURLName':'Whisk local game','CFBundleURLSchemes':['whisk']}])
     info.write_bytes(plistlib.dumps(metadata))
     # Changing URL registration invalidates the compiler's ad-hoc signature.

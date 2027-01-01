@@ -15,3 +15,9 @@ The Pages download was built and inspected. It includes the executable macOS lau
 The public relay test also checked that an uninvited browser cannot take blue’s seat, the host key is not included in the red invitation, both sides receive the same committed board, and red cannot change the host’s mode. Temporary test servers and relay processes were stopped afterward.
 
 Reproduction commands are in README.md. Runtime hosting requires a host computer to remain awake; free relay links are temporary. The installed `whisk://` browser launcher is currently macOS-only. Other hosts can use the Python launcher directly.
+
+## Same-tab startup update
+
+Thirteen focused checks passed for validated launch requests, exact-tab correlation, browser selection, and the rule that no extra tab is opened if the original tab cannot be reused. Browser checks passed for the startup message in the existing tab, cancelling back to the original page, and preserving the selected computer player. All five invitation waiting-screen browser checks also passed.
+
+The native Chrome and Safari handoff scripts compiled against the installed scripting interfaces. The updated macOS launcher was registered and its code signature verified. The live native-launch confirmation check was stopped by the browser automation tool at its unsupported confirmation dialog, so that final native UI step was not automatically verified.

@@ -46,6 +46,8 @@ whisk2/
 
 The GitHub Pages site distributes Whisk and opens games on the initiating computer. GitHub Pages is static hosting: a browser cannot start a Python process without an installed local launcher. On the host Mac, download **Whisk.zip** from the Pages site, unzip it, and open **Start Whisk.command** once. Python 3.10–3.12 must be available. The first launch installs dependencies and registers **Whisk Launcher** in `~/Applications`, enabling the `whisk://` mode buttons. Keep the downloaded Whisk folder in place, since the launcher points to it.
 
+When launched from the Pages site, the original browser tab shows a starting message and then switches to the local game. The launcher identifies that exact tab, so unrelated Whisk tabs are left alone. macOS may ask to allow Terminal to control the browser; allow that request to enable the same-tab handoff. Chrome, Safari, Edge, Brave, Chromium, Vivaldi, and Opera are supported. If the original tab was closed or browser access was denied, the launcher prints the local address in Terminal and does not open a duplicate tab.
+
 After that one-time setup, choose a mode on the Pages site or the locally opened game:
 
 - **Local (one computer)** opens a shared board. Blue (O) moves first; red (X) moves next. Each move is committed and shown immediately. There is no simultaneous reveal or move animation in this mode.
@@ -88,7 +90,7 @@ To build and inspect the site locally without publishing:
 .venv/bin/python -B scripts/build_pages.py --out /tmp/whisk-pages
 ```
 
-The download contains runtime code, instructions, tests, and the released original-player checkpoint. It excludes Git history, virtual environments, training checkpoints, experiments, and logs. The macOS link handler is generated on the host; it accepts only the four known game modes and does not execute commands supplied in a link. Other operating systems can use the Python terminal commands directly; the native `whisk://` handler is currently macOS-only.
+The download contains runtime code, instructions, tests, and the released original-player checkpoint. It excludes Git history, virtual environments, training checkpoints, experiments, and logs. The macOS link handler is generated on the host; it accepts only known game modes, validated tab identifiers, and supported browser names, and does not execute commands supplied in a link. Other operating systems can use the Python terminal commands directly; the native `whisk://` handler is currently macOS-only.
 
 ---
 
@@ -259,3 +261,12 @@ Choose **Search (no training)** or **Original trained player** before clicking *
 ## License
 
 Add a license if you plan to distribute.
+
+### Same-tab launch checks
+
+```sh
+.venv/bin/python -m pytest -q tests/test_browser_handoff.py
+.venv/bin/python -B scripts/frontend_launch_harness.py --browser-path "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+```
+
+If using an older downloaded host copy, download the current package and open **Start Whisk.command** once to update its registered browser launcher.
