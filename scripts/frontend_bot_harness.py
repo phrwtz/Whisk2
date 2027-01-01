@@ -87,6 +87,10 @@ def run_harness(base_url,bot_seed,browser_path=None):
             assert page.locator('#activeBotPlayer').is_hidden()
             page.wait_for_function('localNextMark === "X"',timeout=20000)
             assert 'X to move' in page.locator('#messages').inner_text()
+            assert 'O wins:' in page.locator('#messages').inner_text()
+            assert 'X wins:' in page.locator('#messages').inner_text()
+            assert 'Blue wins' not in page.locator('#messages').inner_text()
+            assert 'Red wins' not in page.locator('#messages').inner_text()
             page.wait_for_function('localNextMark === "O" && serverPieces.some(p => p.mark === "X")',timeout=20000)
             assert 'O to move' in page.locator('#messages').inner_text()
             assert 'scoring' not in page.locator('#messagesCard').inner_text()
@@ -96,8 +100,9 @@ def run_harness(base_url,bot_seed,browser_path=None):
             visible=page.evaluate('__demoVisible.slice(0,4)')
             assert [m['source'] for m in moves[:2]]==['demo_opening_random']*2
             assert all(m['source'].startswith('search_') for m in moves[2:])
-            assert all(b['at']-a['at']>=1950 for a,b in zip(visible,visible[1:])),visible
-            print('PASS: one random opening per color, followed by Search, with visible marks at least two seconds apart (within one animation frame)',flush=True)
+            assert all(b['at']-a['at']>=(2950 if move['mark']=='X' else 1950)
+                       for move,a,b in zip(moves[1:],visible,visible[1:])),visible
+            print('PASS: random openings then Search, with O at two seconds and X at three seconds (within one animation frame)',flush=True)
             page.click('#gameOptionsBtn')
             page.wait_for_function('myMark === null && modeChosen === null')
             page.wait_for_timeout(1200)

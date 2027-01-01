@@ -343,7 +343,7 @@ function scheduleDemoReconnect() {
 }
 
 function playerName(mark, fallback) {
-  if ((modeChosen || selectedJoinMode || lobbyMode) === MODE_REMOTE) return mark === 'O' || mark === 'X' ? mark : fallback;
+  if ([MODE_REMOTE, MODE_DEMO].includes(modeChosen || selectedJoinMode || lobbyMode)) return mark === 'O' || mark === 'X' ? mark : fallback;
   return mark === 'O' ? 'Blue' : mark === 'X' ? 'Red' : fallback;
 }
 
@@ -446,7 +446,7 @@ function computeTurnMessage() {
   if (isGameOver) return 'Game over. Start a new game to play again.';
   if (modeChosen === MODE_DEMO) {
     const next = localNextMark === 'X' ? 'X' : 'O';
-    return `Blue wins: ${demoWins.O} | Red wins: ${demoWins.X} | ${next} to move`;
+    return `O wins: ${demoWins.O} | X wins: ${demoWins.X} | ${next} to move`;
   }
   if (modeChosen === MODE_LOCAL) {
     const turnName = localNextMark === 'O'
@@ -745,7 +745,7 @@ async function animateMoveDrop(piece, generation) {
   if (generation !== moveAnimationGeneration || pendingAnimatedPieces.get(pieceKey(piece)) !== piece) return;
   if (modeChosen === MODE_DEMO) {
     // Delayed/batched network updates must not become a fast replay of moves.
-    const deadline = lastDemoAnimationStart === null ? performance.now() : lastDemoAnimationStart + 2000;
+    const deadline = lastDemoAnimationStart === null ? performance.now() : lastDemoAnimationStart + (mark === 'X' ? 3000 : 2000);
     while (performance.now() < deadline) {
       await new Promise(resolve => window.setTimeout(resolve, Math.max(1, deadline - performance.now())));
       if (generation !== moveAnimationGeneration || pendingAnimatedPieces.get(pieceKey(piece)) !== piece) return;

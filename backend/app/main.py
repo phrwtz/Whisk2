@@ -48,7 +48,8 @@ MODE_DEMO = "demo"
 LEGACY_MODE_BOT = "bot"
 VALID_MODES = {MODE_REMOTE, MODE_LOCAL, MODE_HUMAN_VS_BOT, MODE_DEMO}
 BOT_SEED_MOD = 2_147_483_647
-DEMO_THINK_SECONDS = 2.0
+DEMO_THINK_SECONDS = {Mark.O: 2.0, Mark.X: 3.0}
+DEMO_SEARCH_DEPTH = {Mark.O: 8, Mark.X: 10}
 logger = logging.getLogger("whiskbot")
 
 
@@ -313,9 +314,9 @@ async def broadcast_pending_flags() -> None:
 
 def game_over_message(winner: Optional[str]) -> str:
     if winner == "O":
-        return "Game over. O wins!" if manager.mode == MODE_REMOTE else "Game over. Blue wins!"
+        return "Game over. O wins!" if manager.mode in (MODE_REMOTE, MODE_DEMO) else "Game over. Blue wins!"
     if winner == "X":
-        return "Game over. X wins!" if manager.mode == MODE_REMOTE else "Game over. Red wins!"
+        return "Game over. X wins!" if manager.mode in (MODE_REMOTE, MODE_DEMO) else "Game over. Red wins!"
     return "Game over. It's a tie!"
 
 
@@ -531,16 +532,17 @@ async def maybe_schedule_demo_move() -> None:
     if manager.bot_session is None:
         manager.bot_session = create_bot_session(seed=manager.bot_seed)
 
-    decision_timeout_sec = max(DEMO_THINK_SECONDS + 0.5, _env_float(
+    moving_mark = manager.local_next_mark
+    think_seconds = DEMO_THINK_SECONDS[moving_mark]
+    decision_timeout_sec = max(think_seconds + 0.5, _env_float(
         "WHISK_BOT_DECISION_TIMEOUT_SEC", 12.0, min_value=0.2, max_value=120.0
     ))
 
-    moving_mark = manager.local_next_mark
     if moving_mark not in manager.demo_sessions:
         seed = (manager.bot_seed + (104729 if moving_mark == Mark.X else 0)) % BOT_SEED_MOD
         manager.demo_sessions[moving_mark] = create_bot_session(
             seed=seed, own_score_weight=1.0,
-            time_limit=DEMO_THINK_SECONDS, max_depth=8, reservation_first=moving_mark == Mark.O
+            time_limit=think_seconds, max_depth=DEMO_SEARCH_DEPTH[moving_mark], reservation_first=moving_mark == Mark.O
         )
     session = manager.demo_sessions[moving_mark]
     expected_turn = manager.state.turn
@@ -583,7 +585,7 @@ async def maybe_schedule_demo_move() -> None:
 
             # Spend the interval searching. Only wait if search finishes early.
             elapsed = asyncio.get_running_loop().time() - started
-            await asyncio.sleep(max(0.0, DEMO_THINK_SECONDS - elapsed))
+            await asyncio.sleep(max(0.0, think_seconds - elapsed))
 
             if manager.mode != MODE_DEMO or manager.game_over:
                 return

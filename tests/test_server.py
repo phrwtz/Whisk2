@@ -711,7 +711,7 @@ def test_second_player_cannot_join_active_demo_game():
     manager.reset()
 
 
-def test_demo_random_opening_then_search_with_two_second_pacing(monkeypatch):
+def test_demo_random_opening_then_search_with_individual_pacing(monkeypatch):
     manager.reset()
     monkeypatch.setenv('WHISK_DEMO_DELAY_MIN_SEC','0')
     monkeypatch.setenv('WHISK_DEMO_DELAY_MAX_SEC','0')
@@ -720,7 +720,8 @@ def test_demo_random_opening_then_search_with_two_second_pacing(monkeypatch):
     calls=[]
     times=[]
     def choose(self,state,mark):
-        assert self.engine.time_limit==2.0 and self.engine.max_depth==8
+        assert self.engine.time_limit==(2.0 if mark==Mark.O else 3.0)
+        assert self.engine.max_depth==(8 if mark==Mark.O else 10)
         calls.append((state.turn,mark))
         times.append(time.monotonic())
         occupied=state.board_occupancy()
@@ -742,7 +743,8 @@ def test_demo_random_opening_then_search_with_two_second_pacing(monkeypatch):
             assert [m['source'] for m in moves[:2]]==['demo_opening_random']*2
             assert [m['source'] for m in moves[2:]]==['search_test']*2
             assert arrivals[0]-started>=2.0
-            assert all(b-a>=1.99 for a,b in zip(arrivals,arrivals[1:]))
+            assert all(b-a>=(2.99 if move['mark']=='X' else 1.99)
+                       for move,a,b in zip(moves[1:],arrivals,arrivals[1:]))
             assert calls[:2]==[(1,Mark.O),(1,Mark.X)]
             assert times[0]-arrivals[1]<1.0
             assert times[1]-times[0]>=1.99
@@ -1014,5 +1016,16 @@ def test_demo_waits_for_both_moves_before_deciding_a_tie(monkeypatch):
             result=_recv_type(ws,'game_over',max_messages=40)
             assert result['winner']=='TIE'
             assert manager.state.scores=={Mark.O:50,Mark.X:50}
+    finally:
+        manager.reset()
+
+
+def test_demo_win_messages_use_marks():
+    from backend.app.main import game_over_message
+    manager.reset()
+    try:
+        manager.mode='demo'
+        assert game_over_message('O')=='Game over. O wins!'
+        assert game_over_message('X')=='Game over. X wins!'
     finally:
         manager.reset()

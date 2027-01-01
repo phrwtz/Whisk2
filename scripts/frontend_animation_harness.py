@@ -58,12 +58,12 @@ def run_harness(url,browser_path):
 
             assert page.locator('.cell[data-row="4"][data-col="4"] .cell-mark').count()==0
             page.wait_for_selector('.move-hand-X')
-            assert page.evaluate('__handStarts[1]-__handStarts[0]')>=1995
+            assert page.evaluate('__handStarts[1]-__handStarts[0]')>=2995
             page.evaluate("window.__travel = document.querySelector('.move-hand-X').getAnimations()[0]; __travel.pause(); __travel.currentTime=100")
             assert page.locator('.cell[data-row="4"][data-col="4"] .cell-mark').count()==0
             page.evaluate('__travel.finish()')
             page.wait_for_selector('.cell[data-row="4"][data-col="4"] .cell-mark')
-            print('PASS: O and queued X remain hidden until hand arrival, and queued Demo hands start at least two seconds apart',flush=True)
+            print('PASS: O and queued X remain hidden until hand arrival, and queued Demo X hands wait three seconds after O',flush=True)
             third=dict(row=2,col=2,mark='O',age_rank=0)
             state([first,second,third],3)
             page.wait_for_selector('.move-hand-O')
