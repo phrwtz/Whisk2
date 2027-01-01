@@ -28,7 +28,7 @@
   </style>
   <!-- WHISK_RUNTIME -->
   <script>if (window.WHISK_RUNTIME && window.WHISK_RUNTIME.local) document.documentElement.classList.add('server-ready');</script>
-  <link rel="stylesheet" href="./static/styles.css" />
+  <link rel="stylesheet" href="./static/styles.css?v=orientation-layout-1" />
 </head>
 <body>
   <header>
@@ -71,37 +71,39 @@
   </section>
 
   <main class="hidden" id="game">
-    <section id="invitationCard" class="card hidden">
-      <h2>Invite X</h2>
-      <p>You are O. Send this link to the second player, who will be X. Keep this computer and its game server running.</p>
-      <input id="invitationLink" readonly aria-label="Invitation link for X" />
-      <button id="copyInvitationBtn" class="ui-btn" type="button">Copy link</button>
-      <p id="invitationStatus">Keep the host and its HTTPS relay running. If the temporary link expires, start Remote again for a new invitation.</p>
-    </section>
-    <div class="top-row">
-      <section class="card" id="scoresCard">
-        <h2>Scores</h2>
-        <div id="scores" class="scoresText"></div>
-      </section>
-
-      <section class="card" id="messagesCard">
-        <h2>Messages</h2>
-        <p id="activeBotPlayer" class="hidden" aria-live="polite"></p>
-        <div id="messages" class="messages"></div>
-      </section>
-    </div>
-
-    <section class="card hidden" id="analysisCard">
-      <h2>Bot Analysis</h2>
-      <div id="analysisPanel" class="analysisPanel"></div>
-    </section>
-
-    <section class="card" id="boardCard">
+    <aside id="gameSidebar" aria-label="Game information and controls">
       <div class="board-controls">
         <button class="ui-btn hidden" id="instructionsBtnGame" type="button" disabled>Instructions</button>
         <button class="ui-btn hidden" id="gameOptionsBtn" type="button">Game Options</button>
         <button class="ui-btn hidden" id="newGameBtn" type="button">New Game</button>
       </div>
+      <section id="invitationCard" class="card hidden">
+        <h2>Invite X</h2>
+        <p>You are O. Send this link to the second player, who will be X. Keep this computer and its game server running.</p>
+        <input id="invitationLink" readonly aria-label="Invitation link for X" />
+        <button id="copyInvitationBtn" class="ui-btn" type="button">Copy link</button>
+        <p id="invitationStatus">Keep the host and its HTTPS relay running. If the temporary link expires, start Remote again for a new invitation.</p>
+      </section>
+      <div class="top-row">
+        <section class="card" id="scoresCard">
+          <h2>Scores</h2>
+          <div id="scores" class="scoresText"></div>
+        </section>
+
+        <section class="card" id="messagesCard">
+          <h2>Messages</h2>
+          <p id="activeBotPlayer" class="hidden" aria-live="polite"></p>
+          <div id="messages" class="messages"></div>
+        </section>
+      </div>
+
+      <section class="card hidden" id="analysisCard">
+        <h2>Bot Analysis</h2>
+        <div id="analysisPanel" class="analysisPanel"></div>
+      </section>
+    </aside>
+
+    <section class="card" id="boardCard">
       <div id="board" class="board" aria-label="game board"></div>
     </section>
   </main>

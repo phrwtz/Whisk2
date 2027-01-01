@@ -28,7 +28,7 @@ body {
 header {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 12px;
   padding: 14px 16px 8px;
 }
@@ -129,18 +129,27 @@ input {
   font-family: inherit;
 }
 
-.top-row {
+#game {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: 10px;
-  margin: 0 12px;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  margin: 10px 12px;
 }
 
-@media (min-width: 980px) {
-  .top-row {
-    grid-template-columns: minmax(280px, 320px) minmax(0, 1fr);
-    align-items: start;
-  }
+#gameSidebar {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#game .card { margin: 0; }
+
+.top-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
 }
 
 #scoresCard {
@@ -212,6 +221,7 @@ input {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
 }
 
 .gameover-text {
@@ -230,6 +240,8 @@ input {
 
 .board {
   display: grid;
+  container-type: inline-size;
+  aspect-ratio: 1;
   grid-template-columns: repeat(8, minmax(0, 1fr));
   grid-template-rows: repeat(8, minmax(0, 1fr));
   gap: 6px;
@@ -242,81 +254,21 @@ input {
   border-radius: 14px;
 }
 
-#boardCard {
-  margin: 10px auto;
+#game #boardCard {
+  width: min(100%, calc(var(--board-max) + 32px));
+  min-width: 0;
+  justify-self: center;
 }
 
-@media (min-width: 900px) and (max-width: 1366px) and (orientation: landscape) {
-  :root {
-    --left-rail: min(320px, 36vw);
-    --board-side: min(
-      calc(100dvw - var(--left-rail) - 28px),
-      calc(100dvh - 24px)
-    );
-  }
 
-  body {
-    padding-bottom: 24px;
-    overflow-x: hidden;
-  }
-
+@media (orientation: landscape) {
   #game {
-    display: grid;
-    grid-template-columns: var(--left-rail) minmax(0, 1fr);
-    grid-template-rows: auto auto auto;
-    gap: 10px 12px;
-    align-items: start;
-    margin: 0 8px 8px;
+    grid-template-columns: clamp(200px, 32vw, 360px) minmax(0, 1fr);
   }
 
-  #boardCard {
-    display: contents;
-  }
-
-  #boardCard .board-controls {
-    grid-column: 1;
-    grid-row: 1;
-    width: 100%;
-    max-width: none;
-    margin: 0;
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  #boardCard .board {
-    grid-column: 2;
-    grid-row: 1 / span 3;
+  #game #boardCard {
     justify-self: end;
-    align-self: start;
-    margin: 0;
-    width: var(--board-side);
-    height: var(--board-side);
-    max-width: calc(100dvw - var(--left-rail) - 20px);
-    max-height: calc(100dvh - 16px);
-    aspect-ratio: 1 / 1;
-  }
-
-  #game > .top-row {
-    grid-column: 1;
-    grid-row: 2;
-    margin: 0;
-    grid-template-columns: 1fr;
-    gap: 10px;
-  }
-
-  #game > #analysisCard {
-    grid-column: 1;
-    grid-row: 3;
-    margin: 0;
-  }
-
-  #game .top-row .card {
-    margin: 0;
-  }
-
-  #scoresCard .scoresText,
-  #messages {
-    font-size: 16px;
+    width: min(100%, calc(100dvh - 100px), calc(var(--board-max) + 32px));
   }
 }
 
@@ -341,7 +293,7 @@ input {
   justify-content: center;
   text-align: center;
   font-weight: 800;
-  font-size: clamp(22px, 5.5vw, 38px);
+  font-size: clamp(12px, 6.8cqw, 38px);
   line-height: 1;
   pointer-events: none;
 }
@@ -355,9 +307,10 @@ input {
   display: flex;
   gap: 8px;
   justify-content: flex-start;
-  margin: 0 auto 10px;
-  width: min(100%, var(--board-max));
+  margin: 0;
+  width: 100%;
   max-width: 100%;
+  flex-wrap: wrap;
 }
 
 .celebration {
