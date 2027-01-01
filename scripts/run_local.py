@@ -43,7 +43,6 @@ def main():
     parser.add_argument('--public',action='store_true',help='Create an automatic HTTPS invitation for internet play')
     parser.add_argument('--lan',action='store_true',help='Allow a second computer to connect on the local network')
     parser.add_argument('--advertise-host',help='Reachable LAN IP or DNS name to use in the invitation')
-    parser.add_argument('--bot-engine',choices=('search','legacy'))
     parser.add_argument('--mode',choices=('local','remote','human_vs_bot','demo'))
     args=parser.parse_args()
     if args.return_tab:
@@ -64,10 +63,6 @@ def main():
     except ImportError:
         parser.exit(1,'Dependencies are missing. Run Start Whisk.command first.\n')
     os.chdir(ROOT)
-    if args.bot_engine:
-        os.environ['WHISK_BOT_ENGINE']=args.bot_engine
-    else:
-        os.environ.setdefault('WHISK_BOT_ENGINE','search')
     tunnel_binary=None
     if args.public:
         tunnel_binary=shutil.which('ssh')
@@ -91,8 +86,6 @@ def main():
         parameters={}
         if args.mode:
             parameters['mode']=args.mode
-        if args.bot_engine:
-            parameters['bot_engine']=args.bot_engine
         if args.lan or args.public:
             hosting.configure(f'http://{address}:{port}' if args.lan else '')
             parameters['host']=hosting.host_key

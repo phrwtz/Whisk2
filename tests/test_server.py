@@ -1,13 +1,9 @@
 import json
 import time
-from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from backend.app.agents.deploy import promote_release_artifact
-from backend.app.agents.encoding import ActionCodec
-from backend.app.agents.human_adapter import BotCandidate, BotDecision, HumanVsAgentSession
-from backend.app.agents.model import WhiskPolicyValueModel
+from backend.app.agents.search_adapter import BotCandidate, BotDecision, SearchSession
 from backend.app.game import GameState, Mark, Piece, apply_move, commit_turn
 from backend.app.main import app, manager
 
@@ -587,7 +583,7 @@ def test_human_vs_bot_bot_recovers_when_decision_raises(monkeypatch):
     def boom(self, state, bot_mark):
         raise RuntimeError("forced bot decision failure")
 
-    monkeypatch.setattr(HumanVsAgentSession, "choose_decision", boom)
+    monkeypatch.setattr(SearchSession, "choose_decision", boom)
 
     with client.websocket_connect("/ws") as ws_o:
         ws_o.send_json({"type": "join", "name": "Human", "mode": "human_vs_bot"})
@@ -715,102 +711,25 @@ def test_second_player_cannot_join_active_demo_game():
     manager.reset()
 
 
-def test_demo_mode_first_two_moves_random_then_model(monkeypatch):
+def test_demo_uses_search_for_both_colors_from_the_first_move(monkeypatch):
     manager.reset()
-    client = TestClient(app)
-    monkeypatch.setenv("WHISK_DEMO_DELAY_MIN_SEC", "0.05")
-    monkeypatch.setenv("WHISK_DEMO_DELAY_MAX_SEC", "0.05")
-    monkeypatch.setenv("WHISK_BOT_DECISION_TIMEOUT_SEC", "1")
-
-    calls = {"n": 0}
-
-    def quick_choose(self, state, bot_mark):
-        calls["n"] += 1
-        occ = set(state.board_occupancy().keys())
-        reserved = state.reserved_squares()
-        for row in range(8):
-            for col in range(8):
-                coord = (row, col)
-                if coord in occ or coord in reserved:
-                    continue
-                return BotDecision(
-                    row=row,
-                    col=col,
-                    source="test_model",
-                    candidates=[BotCandidate(row=row, col=col, score=1.0)],
-                )
-        raise RuntimeError("No legal moves")
-
-    monkeypatch.setattr(HumanVsAgentSession, "choose_decision", quick_choose)
-
-    with client.websocket_connect("/ws") as ws_o:
-        ws_o.send_json({"type": "join", "name": "Viewer", "mode": "demo"})
-        _recv_type(ws_o, "joined")
-        _recv_type(ws_o, "state")
-
-        # First two turns are random-only; model chooser must not be called yet.
-        deadline = time.time() + 3.0
-        while time.time() < deadline and manager.state.turn < 2:
-            time.sleep(0.01)
-        assert manager.state.turn >= 2
-        assert calls["n"] == 0
-
-        # From turn 3 onward, model chooser path is enabled.
-        deadline = time.time() + 3.0
-        while time.time() < deadline and manager.state.turn < 3:
-            time.sleep(0.01)
-        assert manager.state.turn >= 3
-        assert calls["n"] >= 1
-
-    manager.reset()
-
-
-def test_demo_rebalance_keeps_immediate_scoring_move(tmp_path: Path):
-    manager.reset()
-    import backend.app.main as main_mod
-
-    state = GameState()
-    state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=0, turn_placed=1))
-    state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=1, turn_placed=2))
-    manager.state = state
-    manager.bot_session = HumanVsAgentSession(checkpoint_path=tmp_path / "missing.pkl", seed=1)
-
-    base = BotDecision(
-        row=0,
-        col=2,
-        source="test_model",
-        candidates=[BotCandidate(row=0, col=2, score=1.0)],
-    )
-    decision = main_mod._demo_rebalance_decision(Mark.O, base)
-
-    assert (decision.row, decision.col) == (0, 2)
-    assert "demo_tactical_own" in decision.source
-    manager.reset()
-
-
-def test_demo_rebalance_blocks_large_immediate_threat(tmp_path: Path):
-    manager.reset()
-    import backend.app.main as main_mod
-
-    state = GameState()
-    state.pieces[Mark.X].append(Piece(mark=Mark.X, row=0, col=0, turn_placed=1))
-    state.pieces[Mark.X].append(Piece(mark=Mark.X, row=0, col=1, turn_placed=2))
-    state.pieces[Mark.X].append(Piece(mark=Mark.X, row=0, col=2, turn_placed=3))
-    state.pieces[Mark.X].append(Piece(mark=Mark.X, row=0, col=3, turn_placed=4))
-    manager.state = state
-    manager.bot_session = HumanVsAgentSession(checkpoint_path=tmp_path / "missing.pkl", seed=1)
-
-    base = BotDecision(
-        row=7,
-        col=7,
-        source="test_model",
-        candidates=[BotCandidate(row=7, col=7, score=1.0)],
-    )
-    decision = main_mod._demo_rebalance_decision(Mark.O, base)
-
-    assert (decision.row, decision.col) == (0, 4)
-    assert "demo_tactical_block" in decision.source
-    manager.reset()
+    monkeypatch.setenv("WHISK_DEMO_DELAY_MIN_SEC", "0")
+    monkeypatch.setenv("WHISK_DEMO_DELAY_MAX_SEC", "0")
+    calls=[]
+    def choose(self,state,mark):
+        calls.append((state.turn,mark))
+        occupied=state.board_occupancy()
+        row,col=next((r,c) for r in range(8) for c in range(8) if (r,c) not in occupied)
+        return BotDecision(row,col,"search_test",[BotCandidate(row,col,1.0)])
+    monkeypatch.setattr(SearchSession,"choose_decision",choose)
+    try:
+        with TestClient(app).websocket_connect("/ws") as ws:
+            ws.send_json({"type":"join","mode":"demo"})
+            _recv_type(ws,"joined")
+            _recv_state_where(ws,lambda m:m["turn"]>=2,max_messages=30)
+            assert calls[:2]==[(0,Mark.O),(1,Mark.X)]
+    finally:
+        manager.reset()
 
 
 def test_demo_mode_move_log_cleared_on_game_over(monkeypatch):
@@ -820,9 +739,8 @@ def test_demo_mode_move_log_cleared_on_game_over(monkeypatch):
     monkeypatch.setenv("WHISK_DEMO_DELAY_MAX_SEC", "0.01")
     monkeypatch.setenv("WHISK_BOT_DECISION_TIMEOUT_SEC", "1")
     import backend.app.main as main_mod
-    monkeypatch.setattr(main_mod, "_demo_rebalance_decision", lambda _mark, decision: decision)
 
-    # Start from a near-win state and skip the random-opening branch.
+    # Start from a near-win state to check the Search demo's game-over cleanup.
     manager.state.turn = 2
     manager.local_next_mark = Mark.O
     manager.state.scores[Mark.O] = 49
@@ -837,7 +755,7 @@ def test_demo_mode_move_log_cleared_on_game_over(monkeypatch):
             return BotDecision(
                 row=0,
                 col=2,
-                source="test_model",
+                source="search_test",
                 candidates=[BotCandidate(row=0, col=2, score=1.0)],
             )
         occ = set(state.board_occupancy().keys())
@@ -850,12 +768,12 @@ def test_demo_mode_move_log_cleared_on_game_over(monkeypatch):
                 return BotDecision(
                     row=row,
                     col=col,
-                    source="test_model",
+                    source="search_test",
                     candidates=[BotCandidate(row=row, col=col, score=1.0)],
                 )
         raise RuntimeError("No legal moves")
 
-    monkeypatch.setattr(HumanVsAgentSession, "choose_decision", quick_choose)
+    monkeypatch.setattr(SearchSession, "choose_decision", quick_choose)
 
     with client.websocket_connect("/ws") as ws_o:
         ws_o.send_json({"type": "join", "name": "Viewer", "mode": "demo"})
@@ -930,22 +848,16 @@ def test_bot_mode_sends_explanation_event():
         msgs = _recv_until_type(ws, "turn_committed")
         explanation = next((m for m in msgs if m.get("type") == "bot_explanation"), None)
         assert explanation is not None
-        assert explanation["source"] in (
-            "must_block",
-            "opening_tactical",
-            "model_lookahead",
-            "model_prior",
-            "mcts",
-            "greedy",
-            "fallback_greedy",
-        )
+        assert explanation["source"].startswith("search_")
         assert "chosen" in explanation and "row" in explanation["chosen"] and "col" in explanation["chosen"]
         assert isinstance(explanation.get("candidates"), list)
 
     manager.reset()
 
 
-def test_bot_mode_seed_is_deterministic_for_same_opening():
+def test_bot_mode_seed_is_deterministic_for_same_opening(monkeypatch):
+    monkeypatch.setenv("WHISK_SEARCH_DEPTH", "1")
+    monkeypatch.setenv("WHISK_SEARCH_TIME_SEC", "2")
     manager.reset()
     client = TestClient(app)
 
@@ -966,602 +878,3 @@ def test_bot_mode_seed_is_deterministic_for_same_opening():
     assert first == second
 
     manager.reset()
-
-
-def test_bot_mode_loads_promoted_release_artifact_end_to_end(tmp_path: Path, monkeypatch):
-    # Build a promoted checkpoint artifact in a temp release directory.
-    source_ckpt = tmp_path / "checkpoints" / "generation_001.pkl"
-    WhiskPolicyValueModel().save(source_ckpt)
-
-    manifest = tmp_path / "checkpoints" / "manifest.json"
-    manifest.write_text(
-        json.dumps(
-            [
-                {"generation": 0, "path": str(source_ckpt), "promoted": False, "metrics": {}},
-                {"generation": 1, "path": str(source_ckpt), "promoted": True, "metrics": {"replay_size": 64}},
-            ]
-        ),
-        encoding="utf-8",
-    )
-    gate = tmp_path / "reports" / "release_gate.json"
-    gate.parent.mkdir(parents=True, exist_ok=True)
-    gate.write_text(json.dumps({"passed": True}), encoding="utf-8")
-
-    promoted = promote_release_artifact(
-        manifest_path=manifest,
-        gate_path=gate,
-        out_dir=tmp_path / "releases",
-    )
-    promoted_ckpt = Path(promoted["checkpoint"])
-    assert promoted_ckpt.exists()
-
-    # Force bot mode to load from the promoted release artifact.
-    monkeypatch.setenv("WHISK_BOT_CHECKPOINT", str(promoted_ckpt))
-
-    manager.reset()
-    client = TestClient(app)
-    with client.websocket_connect("/ws") as ws:
-        ws.send_json({"type": "join", "name": "Human", "mode": "human_vs_bot", "bot_seed": 7})
-        _recv_type(ws, "joined")
-        _recv_type(ws, "state")
-
-        # Human move should trigger immediate bot reply in bot mode.
-        ws.send_json({"type": "move", "row": 0, "col": 0})
-        msgs = _recv_until_type(ws, "turn_committed")
-        explanation = next((m for m in msgs if m.get("type") == "bot_explanation"), None)
-        assert explanation is not None
-        assert explanation["source"] in ("model_lookahead", "model_prior")
-
-    manager.reset()
-
-
-def test_human_adapter_must_blocks_single_imminent_five_threat(tmp_path: Path):
-    # Human O has four in a row with one open endpoint at (0,4).
-    state = GameState()
-    for i, col in enumerate((0, 1, 2, 3), start=1):
-        state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=col, turn_placed=i))
-
-    # Force fallback behavior (no model loaded); must-block guardrail should apply.
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=1)
-    decision = bot.choose_decision(state, Mark.X)
-
-    assert (decision.row, decision.col) == (0, 4)
-    assert decision.source == "must_block"
-
-
-def test_human_adapter_must_blocks_high_value_near_goal_threat(tmp_path: Path):
-    # Even without an immediate 5 threat, O is close enough to 50 that a 4-point line must be blocked.
-    state = GameState()
-    state.scores[Mark.O] = 42
-    for i, col in enumerate((0, 1, 2), start=1):
-        state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=col, turn_placed=i))
-
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=5)
-    decision = bot.choose_decision(state, Mark.X)
-
-    assert (decision.row, decision.col) == (0, 3)
-    assert decision.source == "must_block"
-
-
-def test_human_adapter_must_blocks_near_goal_single_point_threat(tmp_path: Path):
-    # Near goal, even a 1-point immediate scoring move should trigger defense-first play.
-    state = GameState()
-    state.scores[Mark.O] = 46
-    state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=0, turn_placed=1))
-    state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=1, turn_placed=2))
-
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=9)
-    decision = bot.choose_decision(state, Mark.X)
-
-    assert (decision.row, decision.col) == (0, 2)
-    assert decision.source == "must_block"
-
-
-def test_human_adapter_near_goal_blocks_instead_of_forced_score(tmp_path: Path):
-    # When O is near goal, X should block immediate scoring threats instead of chasing a 4-point score.
-    state = GameState()
-    state.scores[Mark.O] = 46
-    state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=0, turn_placed=1))
-    state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=1, turn_placed=2))
-    for i, col in enumerate((0, 1, 2), start=1):
-        state.pieces[Mark.X].append(Piece(mark=Mark.X, row=1, col=col, turn_placed=i))
-
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=17)
-    decision = bot.choose_decision(state, Mark.X)
-
-    assert (decision.row, decision.col) == (0, 2)
-    assert decision.source == "must_block"
-
-
-def test_human_adapter_forced_score_takes_immediate_four_non_pending(tmp_path: Path):
-    state = GameState()
-    for i, (row, col) in enumerate(((1, 0), (1, 1), (1, 2)), start=1):
-        state.pieces[Mark.X].append(Piece(mark=Mark.X, row=row, col=col, turn_placed=i))
-
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=6)
-    decision = bot.choose_decision(state, Mark.X)
-
-    assert (decision.row, decision.col) == (1, 3)
-    assert decision.source == "forced_score"
-
-
-def test_human_adapter_ladder_prefers_win_now_over_block(tmp_path: Path):
-    # X can win immediately at (1,4) while O also threatens an immediate 5 at (0,4).
-    # Priority ladder should finish the game first.
-    state = GameState()
-    for i, col in enumerate((0, 1, 2, 3), start=1):
-        state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=col, turn_placed=i))
-        state.pieces[Mark.X].append(Piece(mark=Mark.X, row=1, col=col, turn_placed=i))
-
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=41)
-    decision = bot.choose_decision(state, Mark.X)
-
-    assert (decision.row, decision.col) == (1, 4)
-    assert decision.source == "forced_score"
-
-
-def test_human_adapter_ladder_blocks_high_threat_before_own_forced_score(tmp_path: Path):
-    # O has an immediate 4-point extension at (0,3). X also has an immediate 4-point
-    # extension at (1,3), but should block O first.
-    state = GameState()
-    for i, col in enumerate((0, 1, 2), start=1):
-        state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=col, turn_placed=i))
-        state.pieces[Mark.X].append(Piece(mark=Mark.X, row=1, col=col, turn_placed=i))
-
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=43)
-    decision = bot.choose_decision(state, Mark.X)
-
-    assert (decision.row, decision.col) == (0, 3)
-    assert decision.source == "must_block"
-
-
-def test_policy_move_utility_prefers_block_over_isolated_when_threatened(tmp_path: Path):
-    # Concrete weighted-policy check: blocking a high threat should outscore an isolated move.
-    state = GameState(turn=14)
-    for i, col in enumerate((0, 1, 2), start=1):
-        state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=col, turn_placed=i))
-    for i, (row, col) in enumerate(((3, 3), (4, 4), (5, 3), (2, 4), (4, 2)), start=1):
-        state.pieces[Mark.X].append(Piece(mark=Mark.X, row=row, col=col, turn_placed=i))
-
-    from backend.app.agents.env import WhiskEnv
-
-    env = WhiskEnv(mode="remote")
-    env.state = state
-
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=59)
-
-    block_id = ActionCodec.coord_to_action(0, 3)
-    isolated_id = ActionCodec.coord_to_action(7, 7)
-    block_score = bot._policy_move_utility(env, Mark.X, Mark.O, block_id, base_score=0.0, defense_mode=True)
-    isolated_score = bot._policy_move_utility(env, Mark.X, Mark.O, isolated_id, base_score=0.0, defense_mode=True)
-
-    assert block_score > isolated_score
-
-
-def test_policy_move_utility_endgame_prefers_block_to_nonwinning_score(tmp_path: Path):
-    # Near goal, defense boost should favor blocking opponent's near-win over a non-winning score gain.
-    state = GameState(turn=16)
-    state.scores[Mark.O] = 48
-    state.scores[Mark.X] = 20
-    state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=0, turn_placed=1))
-    state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=1, turn_placed=2))
-    for i, col in enumerate((1, 0), start=1):
-        state.pieces[Mark.X].append(Piece(mark=Mark.X, row=1, col=col, turn_placed=i))
-
-    from backend.app.agents.env import WhiskEnv
-
-    env = WhiskEnv(mode="remote")
-    env.state = state
-
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=61)
-
-    block_id = ActionCodec.coord_to_action(0, 2)
-    score_id = ActionCodec.coord_to_action(1, 1)
-    block_score = bot._policy_move_utility(env, Mark.X, Mark.O, block_id, base_score=0.0, defense_mode=True)
-    score_move_score = bot._policy_move_utility(env, Mark.X, Mark.O, score_id, base_score=0.0, defense_mode=True)
-
-    assert block_score > score_move_score
-
-
-def test_human_adapter_mcts_flat_policy_prefers_cohesive_move(monkeypatch, tmp_path: Path):
-    # Regression: when MCTS surface is flat, the bot should avoid isolated "random" placements.
-    state = GameState(turn=14)
-    for i, (row, col) in enumerate(((3, 3), (4, 4), (5, 3), (2, 4), (4, 2)), start=1):
-        state.pieces[Mark.X].append(Piece(mark=Mark.X, row=row, col=col, turn_placed=i))
-    for i, (row, col) in enumerate(((0, 0), (0, 7), (7, 0), (7, 7), (6, 6)), start=1):
-        state.pieces[Mark.O].append(Piece(mark=Mark.O, row=row, col=col, turn_placed=i))
-
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=47)
-    bot.stochastic_epsilon = 0.0
-    bot.stochastic_temperature = 0.01
-
-    class FlatModel:
-        def predict(self, obs):
-            return ([0.0] * ActionCodec.NUM_ACTIONS, 0.0)
-
-    bot.model = FlatModel()  # type: ignore[assignment]
-
-    def fake_search(self, env, mark, rng):
-        pi = [0.0] * ActionCodec.NUM_ACTIONS
-        legal = env.legal_actions(mark)
-        if not legal:
-            return pi
-        p = 1.0 / len(legal)
-        for r, c in legal:
-            pi[ActionCodec.coord_to_action(r, c)] = p
-        return pi
-
-    monkeypatch.setattr("backend.app.agents.human_adapter.MCTS.search", fake_search)
-
-    decision = bot.choose_decision(state, Mark.X)
-    x_coords = {(piece.row, piece.col) for piece in state.pieces[Mark.X]}
-    adjacent_x_neighbors = 0
-    for dr in (-1, 0, 1):
-        for dc in (-1, 0, 1):
-            if dr == 0 and dc == 0:
-                continue
-            if (decision.row + dr, decision.col + dc) in x_coords:
-                adjacent_x_neighbors += 1
-
-    assert adjacent_x_neighbors >= 1
-
-
-def test_human_adapter_near_goal_must_block_overrides_flat_mcts(monkeypatch, tmp_path: Path):
-    # Regression from endgame logs: when O is near 50, X must prioritize blocking.
-    state = GameState(turn=18)
-    state.scores[Mark.O] = 48
-    state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=0, turn_placed=1))
-    state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=1, turn_placed=2))
-    # Keep X at full queue so this is not treated as opening phase.
-    for i, (row, col) in enumerate(((3, 3), (4, 4), (5, 3), (2, 4), (4, 2)), start=1):
-        state.pieces[Mark.X].append(Piece(mark=Mark.X, row=row, col=col, turn_placed=i))
-
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=53)
-
-    class FlatModel:
-        def predict(self, obs):
-            return ([0.0] * ActionCodec.NUM_ACTIONS, 0.0)
-
-    bot.model = FlatModel()  # type: ignore[assignment]
-
-    def fake_search(self, env, mark, rng):
-        pi = [0.0] * ActionCodec.NUM_ACTIONS
-        legal = env.legal_actions(mark)
-        if not legal:
-            return pi
-        p = 1.0 / len(legal)
-        for r, c in legal:
-            pi[ActionCodec.coord_to_action(r, c)] = p
-        return pi
-
-    monkeypatch.setattr("backend.app.agents.human_adapter.MCTS.search", fake_search)
-
-    decision = bot.choose_decision(state, Mark.X)
-
-    assert (decision.row, decision.col) == (0, 2)
-    assert decision.source == "must_block"
-
-
-def test_sample_action_from_flat_scores_is_deterministic(tmp_path: Path):
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=21)
-    bot.stochastic_top_k = 5
-    bot.stochastic_epsilon = 0.5
-
-    center_id = ActionCodec.coord_to_action(4, 4)
-    corner_id = ActionCodec.coord_to_action(0, 0)
-    edge_id = ActionCodec.coord_to_action(7, 0)
-    scores = {
-        center_id: 0.05,
-        corner_id: 0.05,
-        edge_id: 0.05,
-    }
-
-    picks = {bot._sample_action_from_scores(scores) for _ in range(20)}
-    assert picks == {center_id}
-
-
-def test_human_adapter_live_tactical_overrides_flat_mcts_in_pressure(monkeypatch, tmp_path: Path):
-    state = GameState(turn=12)
-    for i, (row, col) in enumerate(((0, 0), (0, 1), (0, 2)), start=1):
-        state.pieces[Mark.O].append(Piece(mark=Mark.O, row=row, col=col, turn_placed=i))
-    # Keep X at full queue so this is not treated as opening phase.
-    for i, (row, col) in enumerate(((4, 4), (5, 6), (6, 1), (7, 3), (3, 7)), start=1):
-        state.pieces[Mark.X].append(Piece(mark=Mark.X, row=row, col=col, turn_placed=i))
-
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=13)
-
-    class FlatModel:
-        def predict(self, obs):
-            return ([0.0] * ActionCodec.NUM_ACTIONS, 0.0)
-
-    bot.model = FlatModel()  # type: ignore[assignment]
-
-    def fake_search(self, env, mark, rng):
-        pi = [0.0] * ActionCodec.NUM_ACTIONS
-        legal = env.legal_actions(mark)
-        if not legal:
-            return pi
-        p = 1.0 / len(legal)
-        for r, c in legal:
-            pi[ActionCodec.coord_to_action(r, c)] = p
-        return pi
-
-    monkeypatch.setattr("backend.app.agents.human_adapter.MCTS.search", fake_search)
-
-    # Exercise the post-search filter rather than the earlier high-threat
-    # override, which now handles this position before MCTS is called.
-    monkeypatch.setattr(bot, "_must_block_high_immediate_threat_ids", lambda *args, **kwargs: [])
-
-    decision = bot.choose_decision(state, Mark.X)
-
-    assert (decision.row, decision.col) == (0, 3)
-    assert decision.source == "live_tactical"
-
-
-def test_human_adapter_opening_tactical_blocks_high_value_extension(tmp_path: Path):
-    # Human O has three in a row; strongest immediate extension is at (0,3).
-    state = GameState()
-    for i, col in enumerate((0, 1, 2), start=1):
-        state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=col, turn_placed=i))
-
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=1)
-    decision = bot.choose_decision(state, Mark.X)
-
-    assert (decision.row, decision.col) == (0, 3)
-    assert decision.source in ("opening_tactical", "must_block")
-
-
-def test_human_adapter_pending_reply_blocks_imminent_five_threat(tmp_path: Path):
-    # Human O already has 0,1,2 and has pending move at 0,3 this turn.
-    # Bot X should reserve 0,4 now so O cannot take an immediate 5 threat next turn.
-    state = GameState()
-    for i, col in enumerate((0, 1, 2), start=1):
-        state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=col, turn_placed=i))
-    apply_move(state, Mark.O, 0, 3)
-
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=3)
-    decision = bot.choose_decision(state, Mark.X)
-
-    assert (decision.row, decision.col) == (0, 4)
-    assert decision.source in ("must_block", "opening_tactical")
-
-
-def test_pending_safety_filter_drops_immediate_five_blunders(tmp_path: Path):
-    # O has a pending extension at (0,3). If X plays elsewhere now, O can take (0,4)
-    # next turn for an immediate 5-in-a-row threat. The safety filter should remove
-    # those blundering options when a safe reply exists.
-    state = GameState()
-    for i, col in enumerate((0, 1, 2), start=1):
-        state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=col, turn_placed=i))
-    apply_move(state, Mark.O, 0, 3)
-
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=7)
-
-    from backend.app.agents.env import WhiskEnv  # local import keeps top-level imports stable
-
-    env = WhiskEnv(mode="remote")
-    env.state = state
-    safe_id = ActionCodec.coord_to_action(0, 4)   # blocks O's row
-    risky_id = ActionCodec.coord_to_action(7, 7)  # does not block
-    filtered = bot._apply_pending_immediate_five_safety_filter(
-        env=env,
-        bot_mark=Mark.X,
-        scores={safe_id: -1.0, risky_id: 10.0},
-    )
-
-    assert safe_id in filtered
-    assert risky_id not in filtered
-
-
-def test_pending_safety_filter_drops_immediate_four_blunders(tmp_path: Path):
-    # O has a pending third-in-a-row at (0,2). If X ignores column 3 now,
-    # O can score 4 points next turn with (0,3).
-    state = GameState()
-    state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=0, turn_placed=1))
-    state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=1, turn_placed=2))
-    apply_move(state, Mark.O, 0, 2)
-
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=13)
-
-    from backend.app.agents.env import WhiskEnv
-
-    env = WhiskEnv(mode="remote")
-    env.state = state
-    safe_id = ActionCodec.coord_to_action(0, 3)
-    risky_id = ActionCodec.coord_to_action(7, 7)
-    filtered = bot._apply_pending_immediate_five_safety_filter(
-        env=env,
-        bot_mark=Mark.X,
-        scores={safe_id: -2.0, risky_id: 10.0},
-    )
-
-    assert safe_id in filtered
-    assert risky_id not in filtered
-
-
-def test_pending_safety_filter_blocks_immediate_score_to_50(tmp_path: Path):
-    # O is near target score and can create a 4-point line next turn unless X blocks now.
-    state = GameState()
-    state.scores[Mark.O] = 46
-    state.scores[Mark.X] = 30
-    state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=0, turn_placed=1))
-    state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=1, turn_placed=2))
-    apply_move(state, Mark.O, 0, 2)
-
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=17)
-
-    from backend.app.agents.env import WhiskEnv
-
-    env = WhiskEnv(mode="remote")
-    env.state = state
-    safe_id = ActionCodec.coord_to_action(0, 3)   # denies O's 4-point extension
-    risky_id = ActionCodec.coord_to_action(7, 7)  # allows O to score to 50+ next turn
-    filtered = bot._apply_pending_immediate_five_safety_filter(
-        env=env,
-        bot_mark=Mark.X,
-        scores={safe_id: -1.0, risky_id: 10.0},
-    )
-
-    assert safe_id in filtered
-    assert risky_id not in filtered
-
-
-def test_pending_lookahead_timeout_returns_prior_best_without_full_eval(tmp_path: Path):
-    state = GameState()
-    apply_move(state, Mark.O, 0, 0)
-
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=11)
-    bot.stochastic_top_k = 1
-    bot.stochastic_epsilon = 0.0
-    bot.stochastic_temperature = 0.01
-
-    class DummyModel:
-        def predict(self, obs):
-            priors = [0.0] * ActionCodec.NUM_ACTIONS
-            priors[ActionCodec.coord_to_action(1, 1)] = 1.0
-            priors[ActionCodec.coord_to_action(2, 2)] = 0.5
-            return priors, 0.0
-
-    bot.model = DummyModel()  # type: ignore[assignment]
-
-    def _utility_should_not_run(*args, **kwargs):
-        raise AssertionError("pending utility should not run after timeout")
-
-    bot._pending_action_utility = _utility_should_not_run  # type: ignore[method-assign]
-
-    from backend.app.agents.encoding import StateEncoder
-    from backend.app.agents.env import WhiskEnv
-
-    env = WhiskEnv(mode="remote")
-    env.state = state
-    obs = StateEncoder.encode_observation(env.state, Mark.X)
-    legal_ids = [i for i, bit in enumerate(obs["legal_action_mask"]) if bit]
-
-    decision = bot._choose_pending_lookahead(
-        env=env,
-        bot_mark=Mark.X,
-        legal_ids=legal_ids,
-        obs=obs,
-        deadline=time.perf_counter() - 0.001,
-    )
-
-    assert (decision.row, decision.col) == (1, 1)
-    assert decision.source == "model_lookahead"
-
-
-def test_pending_utility_prefers_blocking_and_cohesive_reply(tmp_path: Path):
-    state = GameState()
-    state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=0, turn_placed=1))
-    state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=1, turn_placed=2))
-    state.pieces[Mark.X].append(Piece(mark=Mark.X, row=1, col=3, turn_placed=1))
-    apply_move(state, Mark.O, 0, 2)
-
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=29)
-
-    class FlatModel:
-        def predict(self, obs):
-            return ([0.0] * ActionCodec.NUM_ACTIONS, 0.0)
-
-    bot.model = FlatModel()  # type: ignore[assignment]
-
-    from backend.app.agents.env import WhiskEnv
-
-    env = WhiskEnv(mode="remote")
-    env.state = state
-    block_id = ActionCodec.coord_to_action(0, 3)
-    far_id = ActionCodec.coord_to_action(7, 7)
-
-    block_utility = bot._pending_action_utility(
-        env=env,
-        bot_mark=Mark.X,
-        opponent=Mark.O,
-        action_id=block_id,
-        prior=0.0,
-    )
-    far_utility = bot._pending_action_utility(
-        env=env,
-        bot_mark=Mark.X,
-        opponent=Mark.O,
-        action_id=far_id,
-        prior=0.0,
-    )
-
-    assert block_utility > far_utility
-
-
-def test_pending_forced_score_prefers_immediate_four(tmp_path: Path):
-    state = GameState()
-    state.pieces[Mark.X].append(Piece(mark=Mark.X, row=1, col=0, turn_placed=1))
-    state.pieces[Mark.X].append(Piece(mark=Mark.X, row=1, col=1, turn_placed=2))
-    state.pieces[Mark.X].append(Piece(mark=Mark.X, row=1, col=2, turn_placed=3))
-    apply_move(state, Mark.O, 7, 7)
-
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=31)
-
-    class FlatModel:
-        def predict(self, obs):
-            return ([0.0] * ActionCodec.NUM_ACTIONS, 0.0)
-
-    bot.model = FlatModel()  # type: ignore[assignment]
-
-    decision = bot.choose_decision(state, Mark.X)
-
-    assert (decision.row, decision.col) == (1, 3)
-    assert decision.source == "forced_score"
-
-
-def test_pending_forced_defense_blocks_near_win_threat(tmp_path: Path):
-    state = GameState()
-    state.scores[Mark.O] = 46
-    state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=0, turn_placed=1))
-    state.pieces[Mark.O].append(Piece(mark=Mark.O, row=0, col=1, turn_placed=2))
-    state.pieces[Mark.X].append(Piece(mark=Mark.X, row=7, col=0, turn_placed=1))
-    apply_move(state, Mark.O, 0, 2)
-
-    missing_ckpt = tmp_path / "missing_model.pkl"
-    bot = HumanVsAgentSession(checkpoint_path=missing_ckpt, seed=37)
-
-    class FlatModel:
-        def predict(self, obs):
-            return ([0.0] * ActionCodec.NUM_ACTIONS, 0.0)
-
-    bot.model = FlatModel()  # type: ignore[assignment]
-
-    from backend.app.agents.encoding import StateEncoder
-    from backend.app.agents.env import WhiskEnv
-
-    env = WhiskEnv(mode="remote")
-    env.state = state
-    obs = StateEncoder.encode_observation(env.state, Mark.X)
-    legal_ids = [i for i, bit in enumerate(obs["legal_action_mask"]) if bit]
-
-    decision = bot._choose_pending_lookahead(
-        env=env,
-        bot_mark=Mark.X,
-        legal_ids=legal_ids,
-        obs=obs,
-    )
-
-    assert (decision.row, decision.col) == (0, 3)
-    assert decision.source == "forced_defense"

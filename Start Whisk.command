@@ -6,20 +6,20 @@ cd "$WHISK_PROJECT_DIR"
 # Dependencies are installed only when missing. Normal play works offline.
 if [[ ! -x .venv/bin/python ]]; then
   WHISK_PYTHON=""
-  for candidate in python3.12 python3.11 python3.10 python3 python; do
-    if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys; sys.exit(not ((3, 10) <= sys.version_info[:2] < (3, 13)))' >/dev/null 2>&1; then
+  for candidate in python3 python3.13 python3.12 python3.11 python3.10 python; do
+    if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys; sys.exit(not (sys.version_info[:2] >= (3, 10)))' >/dev/null 2>&1; then
       WHISK_PYTHON="$candidate"
       break
     fi
   done
   if [[ -z "$WHISK_PYTHON" ]]; then
-    echo "Python 3.10, 3.11, or 3.12 is needed. Install one of these versions, then open this launcher again."
+    echo "Python 3.10 or later is needed. Install Python, then open this launcher again."
     read -r -p "Press Return to close. "
     exit 1
   fi
   "$WHISK_PYTHON" -m venv .venv
 fi
-if ! .venv/bin/python -c 'import fastapi, uvicorn, numpy' >/dev/null 2>&1; then
+if ! .venv/bin/python -c 'import fastapi, uvicorn' >/dev/null 2>&1; then
   echo "Installing the local game dependencies (internet is needed for this first setup)."
   .venv/bin/python -m pip install -r backend/requirements.txt
 fi

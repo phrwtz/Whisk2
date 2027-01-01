@@ -13,7 +13,6 @@ import asyncio
 from copy import deepcopy
 import json
 import logging
-import math
 import os
 import secrets
 import sys
@@ -38,10 +37,7 @@ from .game import (
     ready_to_commit,
     scores_for_client,
 )
-from .agents.env import WhiskEnv
-from .agents.encoding import ActionCodec, StateEncoder
-from .agents.human_adapter import BotCandidate, BotDecision, HumanVsAgentSession
-from .agents.search_adapter import create_bot_session, normalize_engine
+from .agents.search_adapter import BotDecision, SearchSession, create_bot_session
 from .hosting import hosting
 
 # -------------------------------------------------------------------
@@ -86,7 +82,7 @@ class GameManager:
         self.local_next_mark = Mark.O
         if self.mode in (MODE_HUMAN_VS_BOT, MODE_DEMO):
             self.bot_seed = advance_bot_seed(self.bot_seed)
-            self.bot_session = create_bot_session(seed=self.bot_seed, engine=self.bot_engine)
+            self.bot_session = create_bot_session(seed=self.bot_seed)
         else:
             self.bot_session = None
 
@@ -107,9 +103,8 @@ class GameManager:
         self.game_id = str(uuid.uuid4())
         self.reset_on_next_join = False
         self.bot_name = "Red"
-        self.bot_engine = normalize_engine(os.getenv("WHISK_BOT_ENGINE", "legacy"))
         self.bot_seed = fresh_bot_seed()
-        self.bot_session: Optional[HumanVsAgentSession] = None
+        self.bot_session: Optional[SearchSession] = None
         self.bot_pending_decision: Optional[object] = None
         self.bot_move_task: Optional[asyncio.Task] = None
         self.bot_turn_nonce = 0
@@ -208,7 +203,6 @@ async def send_state(to_ws: WebSocket, viewer_mark: Optional[Mark] = None, refre
             "X": manager.state.pending[Mark.X] is not None,
         },
         "mode": manager.mode,
-        "bot_engine": manager.bot_engine,
         "local_next_mark": (
             manager.local_next_mark.value
             if manager.mode in (MODE_LOCAL, MODE_DEMO)
@@ -249,7 +243,6 @@ async def send_lobby(to_ws: WebSocket) -> None:
     await to_ws.send_text(json.dumps({
         "type": "lobby",
         "mode": manager.mode,
-        "bot_engine": manager.bot_engine,
         "players": {
             "O": (
                 manager.local_player_names.get(Mark.O)
@@ -350,182 +343,6 @@ def _env_float(name: str, default: float, min_value: float, max_value: float) ->
     return max(min_value, min(max_value, value))
 
 
-def _sample_action_from_scores(
-    scores: Dict[int, float],
-    *,
-    rng,
-    temperature: float,
-    top_k: int,
-) -> int:
-    ranked = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
-    if not ranked:
-        raise RuntimeError("No candidate scores")
-    shortlist = ranked[: min(len(ranked), max(1, top_k))]
-    if len(shortlist) == 1:
-        return shortlist[0][0]
-    max_score = shortlist[0][1]
-    temp = max(0.01, temperature)
-    weights = [math.exp((score - max_score) / temp) for _, score in shortlist]
-    total = sum(weights)
-    if total <= 0:
-        return rng.choice([action_id for action_id, _ in shortlist])
-    target = rng.random() * total
-    accum = 0.0
-    for (action_id, _), weight in zip(shortlist, weights):
-        accum += weight
-        if accum >= target:
-            return action_id
-    return shortlist[-1][0]
-
-
-def _demo_rebalance_decision(mark: Mark, base_decision: BotDecision) -> BotDecision:
-    """Reduce demo-mode spatial collapse while still using model guidance."""
-    if manager.bot_session is None or manager.bot_engine == "search":
-        return base_decision
-
-    env = WhiskEnv(mode="remote")
-    env.state = deepcopy(manager.state)
-    legal = env.legal_actions(mark)
-    if not legal:
-        return base_decision
-
-    opponent = Mark.X if mark == Mark.O else Mark.O
-    priors = None
-    if manager.bot_session.model is not None:
-        obs = StateEncoder.encode_observation(env.state, mark)
-        priors, _ = manager.bot_session.model.predict(obs)
-
-    # Tactical guardrails first: never sacrifice immediate points, and proactively block
-    # large immediate opponent threats when a direct block exists.
-    immediate_by_action: Dict[int, int] = {}
-    for r, c in legal:
-        action_id = ActionCodec.coord_to_action(r, c)
-        immediate_by_action[action_id] = manager.bot_session._immediate_move_score(env, mark, (r, c))
-    own_best = max(immediate_by_action.values()) if immediate_by_action else 0
-    if own_best > 0:
-        best_ids = [action_id for action_id, score in immediate_by_action.items() if score == own_best]
-        base_id = ActionCodec.coord_to_action(base_decision.row, base_decision.col)
-        chosen_id = base_id if base_id in best_ids else best_ids[0]
-        chosen_row, chosen_col = ActionCodec.action_to_coord(chosen_id)
-        return BotDecision(
-            row=chosen_row,
-            col=chosen_col,
-            source=f"{base_decision.source}_demo_tactical_own",
-            candidates=base_decision.candidates,
-        )
-
-    opp_legal = env.legal_actions(opponent)
-    if opp_legal:
-        opp_immediate = {
-            coord: manager.bot_session._immediate_move_score(env, opponent, coord)
-            for coord in opp_legal
-        }
-        opp_best = max(opp_immediate.values()) if opp_immediate else 0
-        if opp_best >= 4:
-            threat_coords = {coord for coord, score in opp_immediate.items() if score == opp_best}
-            blocking = [coord for coord in legal if coord in threat_coords]
-            if blocking:
-                base_coord = (base_decision.row, base_decision.col)
-                chosen_coord = base_coord if base_coord in blocking else blocking[0]
-                return BotDecision(
-                    row=chosen_coord[0],
-                    col=chosen_coord[1],
-                    source=f"{base_decision.source}_demo_tactical_block",
-                    candidates=base_decision.candidates,
-                )
-
-    occ = manager.state.board_occupancy()
-    row_counts = [0] * 8
-    col_counts = [0] * 8
-    for r, c in occ:
-        row_counts[r] += 1
-        col_counts[c] += 1
-    total_occ = max(1, len(occ))
-    max_row = max(row_counts) if row_counts else 0
-    max_col = max(col_counts) if col_counts else 0
-    min_row = min(row_counts) if row_counts else 0
-    min_col = min(col_counts) if col_counts else 0
-    base_coord = (base_decision.row, base_decision.col)
-    candidate_hint = {
-        ActionCodec.coord_to_action(c.row, c.col): float(c.score)
-        for c in base_decision.candidates
-    }
-    hint_min = min(candidate_hint.values()) if candidate_hint else 0.0
-    hint_max = max(candidate_hint.values()) if candidate_hint else 1.0
-
-    # When occupancy is imbalanced, force consideration of underused rows/cols.
-    filtered_legal = list(legal)
-    if total_occ >= 6:
-        scarce = [
-            (r, c)
-            for r, c in legal
-            if row_counts[r] <= (min_row + 1) and col_counts[c] <= (min_col + 1)
-        ]
-        if len(scarce) >= 6:
-            filtered_legal = scarce
-
-    scores: Dict[int, float] = {}
-    for r, c in filtered_legal:
-        action_id = ActionCodec.coord_to_action(r, c)
-        prior = float(priors[action_id]) if priors is not None else (1.0 / len(filtered_legal))
-        if hint_max > hint_min:
-            hint = (candidate_hint.get(action_id, hint_min) - hint_min) / (hint_max - hint_min)
-        elif action_id in candidate_hint:
-            hint = 1.0
-        else:
-            hint = 0.0
-        center = 1.0 - (((r - 3.5) ** 2 + (c - 3.5) ** 2) / 24.5)
-        crowd = (row_counts[r] + col_counts[c]) / (2.0 * total_occ)
-        row_underuse = ((max_row - row_counts[r]) / max(1, max_row)) if max_row > 0 else 1.0
-        col_underuse = ((max_col - col_counts[c]) / max(1, max_col)) if max_col > 0 else 1.0
-        local_neighbors = 0
-        for dr in (-1, 0, 1):
-            for dc in (-1, 0, 1):
-                if dr == 0 and dc == 0:
-                    continue
-                rr = r + dr
-                cc = c + dc
-                if 0 <= rr < 8 and 0 <= cc < 8 and (rr, cc) in occ:
-                    local_neighbors += 1
-        density = local_neighbors / 8.0
-        base_bonus = 0.04 if (r, c) == base_coord else 0.0
-        scores[action_id] = (
-            (0.58 * prior)
-            + (0.24 * hint)
-            + (0.10 * center)
-            + (0.08 * row_underuse)
-            + (0.08 * col_underuse)
-            - (0.10 * crowd)
-            - (0.08 * density)
-            + base_bonus
-        )
-    if not scores:
-        return base_decision
-    ranked = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
-    chosen_id = ranked[0][0]
-    base_id = ActionCodec.coord_to_action(base_decision.row, base_decision.col)
-    base_score = scores.get(base_id)
-    best_score = ranked[0][1]
-    # Only override the model when the rebalance signal is meaningfully stronger.
-    if base_score is not None and best_score <= base_score + 0.08:
-        chosen_id = base_id
-    chosen_row, chosen_col = ActionCodec.action_to_coord(chosen_id)
-    top = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)[:3]
-    return BotDecision(
-        row=chosen_row,
-        col=chosen_col,
-        source=f"{base_decision.source}_demo",
-        candidates=[
-            BotCandidate(
-                row=ActionCodec.action_to_coord(i)[0],
-                col=ActionCodec.action_to_coord(i)[1],
-                score=float(score),
-            )
-            for i, score in top
-        ],
-    )
-
-
 def normalize_mode(raw: object) -> Optional[str]:
     if not isinstance(raw, str):
         return None
@@ -602,7 +419,7 @@ async def maybe_schedule_bot_move() -> None:
     if manager.bot_move_task is not None and not manager.bot_move_task.done():
         return
     if manager.bot_session is None:
-        manager.bot_session = create_bot_session(seed=manager.bot_seed, engine=manager.bot_engine)
+        manager.bot_session = create_bot_session(seed=manager.bot_seed)
 
     delay_min = _env_float("WHISK_BOT_DELAY_MIN_SEC", 1.0, min_value=0.0, max_value=10.0)
     delay_max = _env_float("WHISK_BOT_DELAY_MAX_SEC", 5.0, min_value=0.0, max_value=30.0)
@@ -618,16 +435,8 @@ async def maybe_schedule_bot_move() -> None:
 
     def _fallback_bot_decision() -> BotDecision:
         if manager.bot_session is None:
-            manager.bot_session = create_bot_session(seed=manager.bot_seed, engine=manager.bot_engine)
-        env = WhiskEnv(mode="remote")
-        env.state = deepcopy(manager.state)
-        row, col = manager.bot_session.greedy.select_action(env, Mark.X, manager.bot_session.rng)
-        return BotDecision(
-            row=row,
-            col=col,
-            source="fallback_greedy",
-            candidates=[BotCandidate(row=row, col=col, score=1.0)],
-        )
+            manager.bot_session = create_bot_session(seed=manager.bot_seed)
+        return manager.bot_session.fallback_decision(manager.state,Mark.X)
 
     async def _run_bot_move() -> None:
         should_retry = False
@@ -643,7 +452,7 @@ async def maybe_schedule_bot_move() -> None:
             if manager.state.pending[Mark.X] is not None:
                 return
             if manager.bot_session is None:
-                manager.bot_session = create_bot_session(seed=manager.bot_seed, engine=manager.bot_engine)
+                manager.bot_session = create_bot_session(seed=manager.bot_seed)
 
             state_snapshot = deepcopy(manager.state)
             try:
@@ -711,7 +520,7 @@ async def maybe_schedule_demo_move() -> None:
     if manager.bot_move_task is not None and not manager.bot_move_task.done():
         return
     if manager.bot_session is None:
-        manager.bot_session = create_bot_session(seed=manager.bot_seed, engine=manager.bot_engine)
+        manager.bot_session = create_bot_session(seed=manager.bot_seed)
 
     delay_min = _env_float("WHISK_DEMO_DELAY_MIN_SEC", 0.5, min_value=0.0, max_value=10.0)
     delay_max = _env_float("WHISK_DEMO_DELAY_MAX_SEC", 1.5, min_value=0.0, max_value=30.0)
@@ -728,32 +537,8 @@ async def maybe_schedule_demo_move() -> None:
 
     def _fallback_bot_decision(mark: Mark) -> BotDecision:
         if manager.bot_session is None:
-            manager.bot_session = create_bot_session(seed=manager.bot_seed, engine=manager.bot_engine)
-        env = WhiskEnv(mode="remote")
-        env.state = deepcopy(manager.state)
-        row, col = manager.bot_session.greedy.select_action(env, mark, manager.bot_session.rng)
-        return BotDecision(
-            row=row,
-            col=col,
-            source="fallback_greedy",
-            candidates=[BotCandidate(row=row, col=col, score=1.0)],
-        )
-
-    def _random_demo_decision(mark: Mark) -> BotDecision:
-        if manager.bot_session is None:
-            manager.bot_session = create_bot_session(seed=manager.bot_seed, engine=manager.bot_engine)
-        env = WhiskEnv(mode="remote")
-        env.state = deepcopy(manager.state)
-        legal = env.legal_actions(mark)
-        if not legal:
-            raise RuntimeError("Demo player has no legal actions")
-        row, col = manager.bot_session.rng.choice(legal)
-        return BotDecision(
-            row=row,
-            col=col,
-            source="demo_opening_random",
-            candidates=[BotCandidate(row=row, col=col, score=1.0)],
-        )
+            manager.bot_session = create_bot_session(seed=manager.bot_seed)
+        return manager.bot_session.fallback_decision(manager.state,mark)
 
     async def _run_demo_move() -> None:
         should_retry = False
@@ -771,20 +556,16 @@ async def maybe_schedule_demo_move() -> None:
             if manager.state.pending[moving_mark] is not None:
                 return
             if manager.bot_session is None:
-                manager.bot_session = create_bot_session(seed=manager.bot_seed, engine=manager.bot_engine)
+                manager.bot_session = create_bot_session(seed=manager.bot_seed)
 
-            if expected_turn < 2:
-                decision = _random_demo_decision(moving_mark)
-            else:
-                state_snapshot = deepcopy(manager.state)
-                try:
-                    decision = await asyncio.wait_for(
-                        asyncio.to_thread(manager.bot_session.choose_decision, state_snapshot, moving_mark),
-                        timeout=decision_timeout_sec,
-                    )
-                except Exception:
-                    decision = _fallback_bot_decision(moving_mark)
-                decision = _demo_rebalance_decision(moving_mark, decision)
+            state_snapshot = deepcopy(manager.state)
+            try:
+                decision = await asyncio.wait_for(
+                    asyncio.to_thread(manager.bot_session.choose_decision, state_snapshot, moving_mark),
+                    timeout=decision_timeout_sec,
+                )
+            except Exception:
+                decision = _fallback_bot_decision(moving_mark)
 
             if manager.mode != MODE_DEMO or manager.game_over:
                 return
@@ -891,11 +672,6 @@ async def ws_endpoint(ws: WebSocket) -> None:
             if mtype == "join":
                 name = "Blue"
                 requested_bot_seed = parse_bot_seed(msg.get("bot_seed"), manager.bot_seed)
-                try:
-                    requested_engine = normalize_engine(msg.get("bot_engine", manager.bot_engine))
-                except ValueError as exc:
-                    await ws.send_text(json.dumps({"type": "error", "message": str(exc)}))
-                    continue
                 requested_mode = normalize_mode(msg.get("mode"))
                 requested_local_x_name = "Red"
 
@@ -953,9 +729,8 @@ async def ws_endpoint(ws: WebSocket) -> None:
                         manager.mode = requested_mode
                     if manager.mode in (MODE_HUMAN_VS_BOT, MODE_DEMO):
                         manager.bot_seed = requested_bot_seed
-                        manager.bot_engine = requested_engine
                         manager.bot_turn_nonce += 1
-                        manager.bot_session = create_bot_session(seed=manager.bot_seed, engine=manager.bot_engine)
+                        manager.bot_session = create_bot_session(seed=manager.bot_seed)
                         manager.bot_pending_decision = None
                     else:
                         manager.cancel_bot_move_task()
@@ -1047,17 +822,11 @@ async def ws_endpoint(ws: WebSocket) -> None:
                     )
                     continue
 
-                try:
-                    requested_engine = normalize_engine(msg.get("bot_engine", manager.bot_engine))
-                except ValueError as exc:
-                    await ws.send_text(json.dumps({"type": "error", "message": str(exc)}))
-                    continue
                 manager.mode = mode
-                manager.bot_engine = requested_engine
                 if mode in (MODE_HUMAN_VS_BOT, MODE_DEMO):
                     manager.bot_seed = parse_bot_seed(msg.get("bot_seed"), manager.bot_seed)
                     manager.bot_turn_nonce += 1
-                    manager.bot_session = create_bot_session(seed=manager.bot_seed, engine=manager.bot_engine)
+                    manager.bot_session = create_bot_session(seed=manager.bot_seed)
                     manager.bot_pending_decision = None
                 else:
                     manager.cancel_bot_move_task()

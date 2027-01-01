@@ -15,10 +15,12 @@ node_modules/
 /Tie.mp4
 /Tie!.mp4
 
-# Training/debug artifacts (runtime release artifacts stay tracked under artifacts/releases)
+# Historical local experiment data (not used or distributed by the game)
 /artifacts/checkpoints/
 /artifacts/reports/
 /artifacts/smoke_transitions.jsonl
 
 # Built Pages download and launcher files
 /_site/
+
+/artifacts/experiments/

@@ -59,17 +59,17 @@ def run_harness(browser_path=None):
                 page.click('#cancelHostLaunchBtn')
                 assert page.url==original
                 assert page.locator('#setup').is_visible()
-                page.select_option('#botEngine','legacy')
+                assert page.locator('#botEngine').count()==0
                 page.click('#humanVsBotBtn')
                 request=urlsplit(page.evaluate('window.__requestedWhiskURL'))
                 second=parse_qs(request.query)['launch'][0]
-                assert request.netloc=='computer-legacy'
+                assert request.netloc=='computer'
                 assert second!=token
                 assert len(context.pages)==1
                 page.click('#cancelHostLaunchBtn')
                 assert page.url==original
                 assert not errors,errors
-                print('PASS: cancel restores the original tab, and selecting the original computer player is preserved',flush=True)
+                print('PASS: cancel restores the original tab, and computer play launches without a player selector',flush=True)
             finally:
                 browser.close()
     finally:

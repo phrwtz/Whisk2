@@ -1,4 +1,4 @@
-You are blue (O); the computer is red (X). Choose Search or Original trained player before clicking Play Against Computer. Both players run on this computer, and no names are needed.
+You are blue (O); the computer is red (X). Click Play Against Computer to start. WhiskBot uses Search on this computer, and no names are needed.
 
 Blue and red select hidden moves. You see your own pending move, but red’s pending square remains hidden until you move. Both moves are revealed and scored together. Red pauses for half a second before submitting each move, in addition to its computation time.
 

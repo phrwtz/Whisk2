@@ -14,7 +14,7 @@ def build(output):
     shutil.copytree(ROOT/'frontend',output/'static',dirs_exist_ok=True)
     shutil.copy2(ROOT/'frontend/index.html',output/'index.html')
     (output/'.nojekyll').touch()
-    included=['backend','frontend','scripts','tests','artifacts/releases',
+    included=['backend','frontend','scripts','tests',
               'Start Whisk.command','README.md','SEARCH_PLAYER.md','HOSTING_VALIDATION.md',
               'local instructions.txt','remote instructions.txt','human_vs_bot.txt']
     with zipfile.ZipFile(output/'Whisk.zip','w',compression=zipfile.ZIP_DEFLATED) as archive:

@@ -41,6 +41,7 @@ def run_harness(base_url,bot_seed,browser_path=None):
             page.goto(base_url)
             page.wait_for_function('ws && ws.readyState === WebSocket.OPEN')
             assert page.locator('#nameInput').count()==0
+            assert page.locator('#botEngine').count()==0
             page.click('#localBtn')
             page.wait_for_function('myMark === "O" && modeChosen === "local"')
             assert 'Blue' in page.locator('#messages').inner_text()
@@ -91,7 +92,7 @@ def main():
     args=parser.parse_args()
     root=Path(__file__).resolve().parents[1]
     env=os.environ.copy()
-    env.update(WHISK_BOT_ENGINE='search',WHISK_BOT_DELAY_MIN_SEC='0',WHISK_BOT_DELAY_MAX_SEC='0',WHISK_SEARCH_TIME_SEC='.05',WHISK_DEMO_DELAY_MIN_SEC='0',WHISK_DEMO_DELAY_MAX_SEC='0')
+    env.update(WHISK_BOT_DELAY_MIN_SEC='0',WHISK_BOT_DELAY_MAX_SEC='0',WHISK_SEARCH_TIME_SEC='.05',WHISK_DEMO_DELAY_MIN_SEC='0',WHISK_DEMO_DELAY_MAX_SEC='0')
     process=subprocess.Popen([sys.executable,'-B','-m','uvicorn','backend.app.main:app','--host',args.host,'--port',str(args.port)],cwd=root,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     try:
         url=f'http://{args.host}:{args.port}'

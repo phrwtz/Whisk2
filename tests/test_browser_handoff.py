@@ -6,11 +6,11 @@ from scripts.launch_request import launch_arguments
 TOKEN='a'*32
 
 
-def test_launch_request_keeps_tab_identity_and_selected_player():
+def test_launch_request_keeps_tab_identity_and_game_mode():
     args=launch_arguments(f'whisk://remote?launch={TOKEN}&browser=chrome')
-    assert args[1:]==['--mode','remote','--bot-engine','search','--public','--return-tab',TOKEN,'--return-browser','chrome']
-    args=launch_arguments(f'whisk://computer-legacy/?launch={TOKEN}&browser=safari')
-    assert args[1:]==['--mode','human_vs_bot','--bot-engine','legacy','--return-tab',TOKEN,'--return-browser','safari']
+    assert args[1:]==['--mode','remote','--public','--return-tab',TOKEN,'--return-browser','chrome']
+    args=launch_arguments(f'whisk://computer/?launch={TOKEN}&browser=safari')
+    assert args[1:]==['--mode','human_vs_bot','--return-tab',TOKEN,'--return-browser','safari']
     assert '--return-tab' not in launch_arguments('whisk://local')
 
 

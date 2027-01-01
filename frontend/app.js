@@ -76,10 +76,8 @@ function cancelHostLaunch() {
 
 function launchOnThisComputer(mode) {
   if (hostLaunchPending) return;
-  const action = mode === 'human_vs_bot'
-    ? (document.getElementById('botEngine').value === 'legacy' ? 'computer-legacy' : 'computer')
-    : mode;
-  if (!['local', 'remote', 'computer', 'computer-legacy', 'demo'].includes(action)) return;
+  const action = mode === 'human_vs_bot' ? 'computer' : mode;
+  if (!['local', 'remote', 'computer', 'demo'].includes(action)) return;
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   const launchID = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
   const originalURL = window.location.href;
@@ -129,7 +127,6 @@ const scoresCard = document.getElementById('scoresCard');
 const messagesCard = document.getElementById('messagesCard');
 const messagesEl = document.getElementById('messages');
 const activeBotPlayerEl = document.getElementById('activeBotPlayer');
-let activeBotEngine = null;
 const setupNoticeEl = document.getElementById('setupNotice');
 const analysisCard = document.getElementById('analysisCard');
 const analysisPanelEl = document.getElementById('analysisPanel');
@@ -154,10 +151,6 @@ let gameOverMediaUntil = 0;
 let visiblePieceKeys = new Set();
 let moveAnimationQueue = Promise.resolve();
 let suppressOpponentRevealAnimationOnce = false;
-const botEngineParam = new URLSearchParams(window.location.search).get('bot_engine');
-if (botEngineParam === 'legacy' || botEngineParam === 'search') {
-  document.getElementById('botEngine').value = botEngineParam;
-}
 const botSeedParam = new URLSearchParams(window.location.search).get('bot_seed');
 const botSeed = botSeedParam !== null && botSeedParam !== '' ? Number(botSeedParam) : null;
 let botAnalysisHistory = [];
@@ -419,11 +412,7 @@ function updateModePanels() {
   if (activeBotPlayerEl) {
     const computerMode = modeChosen === MODE_HUMAN_VS_BOT || modeChosen === MODE_DEMO;
     activeBotPlayerEl.classList.toggle('hidden', !computerMode);
-    activeBotPlayerEl.textContent = activeBotEngine === 'search'
-      ? 'WhiskBot: Search player (no training)'
-      : activeBotEngine === 'legacy'
-        ? 'WhiskBot: Original trained player'
-        : 'WhiskBot: player version not reported';
+    activeBotPlayerEl.textContent = 'WhiskBot: Search player';
   }
   const hideScores = !modeChosen;
   if (scoresCard) scoresCard.classList.toggle('hidden', hideScores);
@@ -919,7 +908,7 @@ function setMode(mode) {
     return;
   }
 
-  const payload = { type: 'set_mode', mode, bot_engine: document.getElementById('botEngine').value };
+  const payload = { type: 'set_mode', mode };
   if (mode === MODE_HUMAN_VS_BOT && Number.isFinite(botSeed)) {
     payload.bot_seed = Math.trunc(botSeed);
   }
@@ -933,7 +922,7 @@ function join(mode = null) {
     launchOnThisComputer(normalizedMode);
     return;
   }
-  const payload = { type: 'join', mode: normalizedMode, bot_engine: document.getElementById('botEngine').value };
+  const payload = { type: 'join', mode: normalizedMode };
   if (hostKey) payload.host_key = hostKey;
   if (inviteKey) payload.invite_key = inviteKey;
   if (normalizedMode === MODE_HUMAN_VS_BOT && Number.isFinite(botSeed)) {
@@ -1219,7 +1208,6 @@ function handleMessage(msg) {
       break;
 
     case 'state': {
-      activeBotEngine = msg.bot_engine || null;
       const prevScores = { ...scores };
 
       if (msg.players) {

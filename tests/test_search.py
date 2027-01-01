@@ -8,7 +8,6 @@ import pytest
 from backend.app.agents.env import WhiskEnv
 from backend.app.agents.search import Position, SearchEngine, placed, rank_moves, solve_matrix
 from backend.app.agents.search_adapter import create_bot_session, SearchSession
-from backend.app.agents.human_adapter import HumanVsAgentSession
 from backend.app.game import GameState, Mark, Piece, score_for_move
 
 
@@ -106,9 +105,15 @@ def WhiskEnvLegal(state,mark):
     return env.legal_actions(mark)
 
 
-def test_selection_keeps_original_player_available(monkeypatch):
-    monkeypatch.setenv('WHISK_BOT_CHECKPOINT','/missing-checkpoint')
-    assert type(create_bot_session(engine='legacy')) is HumanVsAgentSession
-    assert isinstance(create_bot_session(engine='search'),SearchSession)
-    with pytest.raises(ValueError):
-        create_bot_session(engine='unknown')
+def test_search_factory_and_fallback_need_no_model():
+    session=create_bot_session(seed=2)
+    assert type(session) is SearchSession
+    state=state_with((0,1,2),(56,57))
+    before=deepcopy(state)
+    decision=session.fallback_decision(state,Mark.O)
+    assert (decision.row,decision.col)==(0,3)
+    assert decision.source=='search_fallback'
+    assert state==before
+    state.pending[Mark.X]=(0,3)
+    decision=session.fallback_decision(state,Mark.O)
+    assert (decision.row,decision.col) in WhiskEnvLegal(state,Mark.O)

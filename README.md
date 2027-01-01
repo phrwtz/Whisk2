@@ -44,7 +44,7 @@ whisk2/
 
 ## Play from GitHub Pages or a local copy
 
-The GitHub Pages site distributes Whisk and opens games on the initiating computer. GitHub Pages is static hosting: a browser cannot start a Python process without an installed local launcher. On the host Mac, download **Whisk.zip** from the Pages site, unzip it, and open **Start Whisk.command** once. Python 3.10–3.12 must be available. The first launch installs dependencies and registers **Whisk Launcher** in `~/Applications`, enabling the `whisk://` mode buttons. Keep the downloaded Whisk folder in place, since the launcher points to it.
+The GitHub Pages site distributes Whisk and opens games on the initiating computer. GitHub Pages is static hosting: a browser cannot start a Python process without an installed local launcher. On the host Mac, download **Whisk.zip** from the Pages site, unzip it, and open **Start Whisk.command** once. Python 3.10 or later must be available. The first launch installs dependencies and registers **Whisk Launcher** in `~/Applications`, enabling the `whisk://` mode buttons. Keep the downloaded Whisk folder in place, since the launcher points to it.
 
 When launched from the Pages site, the original browser tab shows a starting message and then switches to the local game. The launcher identifies that exact tab, so unrelated Whisk tabs are left alone. macOS may ask to allow Terminal to control the browser; allow that request to enable the same-tab handoff. Chrome, Safari, Edge, Brave, Chromium, Vivaldi, and Opera are supported. If the original tab was closed or browser access was denied, the launcher prints the local address in Terminal and does not open a duplicate tab.
 
@@ -52,8 +52,8 @@ After that one-time setup, choose a mode on the Pages site or the locally opened
 
 - **Local (one computer)** opens a shared board. Blue (O) moves first; red (X) moves next. Each move is committed and shown immediately. There is no simultaneous reveal or move animation in this mode.
 - **Remote (two computers)** starts a server on blue’s computer and creates a temporary public HTTPS invitation through an HTTPS relay. Blue’s host window shows **Invite red** with a copyable link. Send that link to the second player, who opens it in any browser and joins automatically as red. The second player does not install Python or Whisk.
-- **Play Against Computer** computes both the Search player and the original player locally. Blue is the human; red is the computer. The additional half-second bot pause remains in place.
-- **Demo** runs computer play locally.
+- **Play Against Computer** runs the Search player locally. Blue is the human; red is the computer. The additional half-second bot pause remains in place.
+- **Demo** uses Search for both blue and red, starting with the first move.
 
 No player names are requested; scores and messages use Blue and Red. Remote moves remain private until both players move. The board and scores live in the Python process on blue’s computer, not on GitHub Pages or a hosted game backend. Nothing is persisted when that process stops.
 
@@ -90,7 +90,7 @@ To build and inspect the site locally without publishing:
 .venv/bin/python -B scripts/build_pages.py --out /tmp/whisk-pages
 ```
 
-The download contains runtime code, instructions, tests, and the released original-player checkpoint. It excludes Git history, virtual environments, training checkpoints, experiments, and logs. The macOS link handler is generated on the host; it accepts only known game modes, validated tab identifiers, and supported browser names, and does not execute commands supplied in a link. Other operating systems can use the Python terminal commands directly; the native `whisk://` handler is currently macOS-only.
+The download contains runtime code, instructions, and tests. Search needs no trained model or machine-learning dependencies. It excludes Git history, virtual environments, training checkpoints, experiments, and logs. The macOS link handler is generated on the host; it accepts only known game modes, validated tab identifiers, and supported browser names, and does not execute commands supplied in a link. Other operating systems can use the Python terminal commands directly; the native `whisk://` handler is currently macOS-only.
 
 ---
 
@@ -103,69 +103,7 @@ python -m pip install -r backend/requirements-dev.txt
 pytest -q
 ```
 
-### Interruption-Safe Managed Training Session
-
-For long runs that must survive laptop sleep/interruptions, use managed-session mode:
-
-```bash
-python scripts/run_train.py \
-  --managed-session \
-  --session-file artifacts/checkpoints/long_run.session.json \
-  --target-total-iterations 400 \
-  --max-iterations-per-run 10 \
-  --iterations 10 \
-  --games-per-iteration 12 \
-  --selfplay-simulations 28 \
-  --out artifacts/checkpoints/m6_best.pkl \
-  --replay artifacts/checkpoints/replay_buffer.pkl
-```
-
-Then restart anytime with one short command; it reloads the same parameters and resumes at the next generation:
-
-```bash
-python scripts/run_train.py --managed-session --session-file artifacts/checkpoints/long_run.session.json
-```
-
-Each launch prints an immediate `[train-runner] boot ...` status line, then a managed-session status line showing completed generations and what this run will execute.
-
-To add a stronger non-random benchmark track in logs, include: `--benchmark-games 24 --benchmark-simulations 112 --benchmark-anchor-gap 24`.
-
-When enabled, per-generation logs add `candidate_vs_anchor`, `best_vs_anchor`, and `anchor_gen`.
-
-### Focused Endgame-Defense Training Pass
-
-Run a short, high-signal tuning pass before a long training run:
-
-```bash
-python scripts/run_endgame_defense_pass.py \
-  --base-checkpoint artifacts/releases/whiskbot_latest.pkl \
-  --iterations 2 \
-  --games-per-iteration 12 \
-  --selfplay-simulations 28 \
-  --comparison-games 24
-```
-
-This writes:
-- `artifacts/checkpoints/endgame_defense/whiskbot_endgame_defense_test.pkl`
-- `artifacts/checkpoints/endgame_defense/replay_endgame_defense.pkl`
-- `artifacts/reports/endgame_defense_pass.json`
-
-To only prepare the focused replay buffer (no training):
-
-```bash
-python scripts/run_endgame_defense_pass.py --prepare-only
-```
-
-For an overnight time-budgeted experiment with cycle-by-cycle diagnostics:
-
-```bash
-python scripts/run_endgame_defense_overnight.py --hours 16
-```
-
-This writes a continuously updated report to:
-- `artifacts/experiments/endgame_defense_overnight/report.json`
-
-### Frontend Bot Harness (Milestone 9+)
+### Browser checks
 
 You can run a tiny UI regression harness for computer modes (headless Chromium via Playwright):
 
@@ -188,42 +126,6 @@ For a real public HTTPS/WSS connection test (temporarily starts a public relay):
 .venv/bin/python -B scripts/internet_host_harness.py
 ```
 
-### Release Gate (Milestone 10)
-
-Evaluate training artifacts against configurable readiness thresholds:
-
-```bash
-python scripts/run_release_gate.py \
-  --manifest artifacts/checkpoints/manifest.json \
-  --min-generations 3 \
-  --min-promotion-rate 0.40 \
-  --min-latest-vs-random 0.55 \
-  --min-best-vs-random 0.60 \
-  --min-latest-replay-size 100 \
-  --strict
-```
-
-This writes `artifacts/reports/release_gate.json` and exits non-zero in strict mode when any gate fails.
-
-### Bot Release Promotion (Milestone 11)
-
-Promote the latest gate-approved checkpoint to a stable runtime artifact used by live bot mode:
-
-```bash
-python scripts/run_promote_release.py \
-  --manifest artifacts/checkpoints/manifest.json \
-  --gate artifacts/reports/release_gate.json \
-  --out-dir artifacts/releases
-```
-
-This writes:
-- `artifacts/releases/whiskbot_latest.pkl`
-- `artifacts/releases/whiskbot_release.json`
-
-By default the server bot now loads `artifacts/releases/whiskbot_latest.pkl` unless `WHISK_BOT_CHECKPOINT` is set.
-
----
-
 ## How simultaneous turns work
 
 1. Each player clicks a square.
@@ -236,15 +138,15 @@ Turn lifecycle is: `reserve -> wait -> commit -> reveal`.
 
 ---
 
-## Computer players
+## Computer player
 
-Choose **Search (no training)** or **Original trained player** before clicking **Play Against Computer**. Search starts immediately without a checkpoint; the original player remains available for comparison. See [search player details and benchmarks](SEARCH_PLAYER.md) for settings, methodology, and reproduction commands.
+WhiskBot always uses the Search engine. Click **Play Against Computer** to play as blue against red. **Demo** uses the same Search engine for both colors from the first move; there is no player selector. See [Search details](SEARCH_PLAYER.md) for search settings and limits.
 
 ## Modes
 
 - **Local (one computer)**: blue and red share a screen; blue moves first and every move is shown immediately.
 - **Play Against Computer**: a human plays O against a locally computed X.
-- **Demo**: watch computer play on this computer.
+- **Demo**: watch Search play both colors on this computer.
 - **Remote**: blue hosts the game locally and shares an HTTPS invitation with red.
 
 ---

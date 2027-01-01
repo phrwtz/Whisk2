@@ -1,4 +1,4 @@
-"""Training-friendly environment wrapper around Whisk game rules."""
+"""Game environment wrapper used for rule and search verification."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ class StepResult:
 
 
 class WhiskEnv:
-    """Environment API used by agents and self-play.
+    """Rule-level environment for independent game verification.
 
     Modes:
     - remote: simultaneous hidden actions, committed together
