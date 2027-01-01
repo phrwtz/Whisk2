@@ -3,8 +3,8 @@
 Iterative deepening publishes only complete root matrices. Interior nodes use
 restricted move sets, retaining every immediate scoring/blocking square. Matrix
 values use fictitious play (an approximate zero-sum mixed strategy), rather than
-assuming the opponent gets to observe our choice. Equal-square contests average
-the two reservation orders with a deterministic tactical retry for the loser.
+assuming the opponent gets to observe our choice. Equal-square contests use the known reservation order when supplied, otherwise
+average both orders, with a deterministic tactical retry for the loser.
 """
 from __future__ import annotations
 
@@ -81,25 +81,30 @@ class Position:
         return 10000.0 if self.score > self.opp_score else (-10000.0 if self.score < self.opp_score else 0.0)
 
 
-@lru_cache(maxsize=50000)
-def potential(queue, opponent):
-    """Age-aware line potential: keep only pieces surviving the required setup.
-
-    Opponent pieces that expire before completion no longer obstruct that line.
-    This is an evaluation estimate; actual transitions always enforce occupancy.
-    """
-    best = [0.0, 0.0, 0.0]
+@lru_cache(maxsize=8192)
+def potential_options(queue):
+    """Rank line prospects once per FIFO queue, independent of its opponent."""
+    horizons = []
     for horizon in (1, 2, 3):
         own = occupancy(queue[max(0, len(queue) + horizon - 5):])
-        other = occupancy(opponent[max(0, len(opponent) + horizon - 5):])
+        options = []
         for mask, ends, points, length in LINES:
             count = (mask & own).bit_count()
             missing = length - count
-            if count == 0 or mask & other or missing > horizon or own & ends:
-                continue
-            value = points * (0.56 ** missing) * (0.78 ** (horizon - 1))
-            if value > best[horizon - 1]:
-                best[horizon - 1] = value
+            if count and missing <= horizon and not own & ends:
+                options.append((mask, points * (0.56 ** missing) * (0.78 ** (horizon - 1))))
+        options.sort(key=lambda item: -item[1])
+        horizons.append(tuple(options))
+    return tuple(horizons)
+
+
+@lru_cache(maxsize=50000)
+def potential(queue, opponent):
+    """Age-aware prospects, with the same FIFO expiration as line scoring."""
+    best = []
+    for horizon, options in enumerate(potential_options(queue), 1):
+        other = occupancy(opponent[max(0, len(opponent) + horizon - 5):])
+        best.append(next((value for mask, value in options if not mask & other), 0.0))
     return sum(best)
 
 
@@ -124,6 +129,8 @@ def rank_moves(pos, ours=True, own_score_weight=1.0):
     total, opp_total = (pos.score, pos.opp_score) if ours else (pos.opp_score, pos.score)
     ranked = []
     critical = set()
+    defenses = []
+    opponent_potential = potential(o, q)
     for action in pos.legal():
         new_q, gain = placed(q, action)
         _, deny = placed(o, action)
@@ -131,13 +138,20 @@ def rank_moves(pos, ours=True, own_score_weight=1.0):
             critical.add(action)
         # Potential after replacement, not the geometry of pieces about to fade.
         center = (3.5 - abs(action // 8 - 3.5)) + (3.5 - abs(action % 8 - 3.5))
+        # Value disrupting the opponent's developing lines as well as building
+        # our own. Replacing an old blocker can also expose a threat.
+        defense = opponent_potential - potential(o, new_q)
+        defenses.append((defense, action))
         value = (own_score_weight * (gain + 1.3 * potential(new_q, o))
-                 + deny * 0.9 + 0.008 * center)
+                 + deny + 1.3 * defense + 0.008 * center)
         if total + gain >= 50:
             value += 10000
         if opp_total + deny >= 50:
             value += 5000
         ranked.append((action, value))
+    # Keep a small number of quiet defensive moves in every search beam.
+    defenses.sort(key=lambda item: (-item[0], item[1]))
+    critical.update(action for reduction, action in defenses[:2] if reduction > 1e-9)
     ranked.sort(key=lambda item: (-item[1], item[0]))
     return ranked, critical
 
@@ -149,8 +163,12 @@ def solve_matrix(matrix, iterations=96):
     row_pay = [sum(row) for row in matrix]
     col_pay = [sum(matrix[i][j] for i in range(rows)) for j in range(cols)]
     for _ in range(iterations):
-        i = max(range(rows), key=lambda k: row_pay[k])
-        j = min(range(cols), key=lambda k: col_pay[k])
+        best_row = max(row_pay)
+        best_col = min(col_pay)
+        i = min((k for k in range(rows) if math.isclose(row_pay[k], best_row, rel_tol=1e-12, abs_tol=1e-9)),
+                key=lambda k: row_counts[k])
+        j = min((k for k in range(cols) if math.isclose(col_pay[k], best_col, rel_tol=1e-12, abs_tol=1e-9)),
+                key=lambda k: col_counts[k])
         row_counts[i] += 1
         col_counts[j] += 1
         for r in range(rows):
@@ -168,11 +186,12 @@ class SearchTimeout(Exception):
 
 
 class SearchEngine:
-    def __init__(self, time_limit=0.5, max_depth=5, width=4, seed=0, own_score_weight=1.0):
+    def __init__(self, time_limit=0.5, max_depth=5, width=4, seed=0, own_score_weight=1.0, reservation_first=None):
         if time_limit <= 0 or max_depth < 1 or width < 2:
             raise ValueError('Positive time/depth and width >= 2 required')
         if not math.isfinite(own_score_weight) or own_score_weight <= 0:
             raise ValueError('Positive finite scoring weight required')
+        self.reservation_first = reservation_first
         self.own_score_weight = own_score_weight
         self.time_limit, self.max_depth, self.width = time_limit, max_depth, width
         self.rng = random.Random(seed)
@@ -208,8 +227,8 @@ class SearchEngine:
         return result
 
     def matrix(self, pos, moves, replies, depth):
-        # A contested reservation is a 50/50 order contest. The loser retries
-        # the highest-ranked alternative, rather than dropping its turn.
+        # Demo has a known first reserver; other modes can average both orders.
+        # The loser retries using move ordering, without seeing the hidden move.
         retry_ours = next(a for a in moves if a != replies[0]) if len(moves) > 1 else None
         result = []
         for a in moves:
@@ -225,8 +244,13 @@ class SearchEngine:
                         alternatives = [x for x in pos.legal() if x != a]
                         alt_a = alt_a if alt_a is not None else alternatives[0]
                         alt_b = alt_b if alt_b is not None else alternatives[0]
-                    v = (self.value(pos.joint(a, alt_b), depth - 1)
-                         + self.value(pos.joint(alt_a, b), depth - 1)) / 2
+                    if self.reservation_first is True:
+                        v = self.value(pos.joint(a, alt_b), depth - 1)
+                    elif self.reservation_first is False:
+                        v = self.value(pos.joint(alt_a, b), depth - 1)
+                    else:
+                        v = (self.value(pos.joint(a, alt_b), depth - 1)
+                             + self.value(pos.joint(alt_a, b), depth - 1)) / 2
                 row.append(v)
             result.append(row)
         return result

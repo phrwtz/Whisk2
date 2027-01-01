@@ -39,12 +39,12 @@ def _env_float(name,default,minimum,maximum):
 
 class SearchSession:
     """Choose moves without a trained model, checkpoint, or learning library."""
-    def __init__(self,seed=0,time_limit=None,own_score_weight=1.0,max_depth=None):
+    def __init__(self,seed=0,time_limit=None,own_score_weight=1.0,max_depth=None,reservation_first=None):
         self.rng=random.Random(seed)
         self.engine=SearchEngine(
             time_limit=_env_float('WHISK_SEARCH_TIME_SEC',1.0,.02,10.0) if time_limit is None else time_limit,
             max_depth=_env_int('WHISK_SEARCH_DEPTH',5,1,8) if max_depth is None else max_depth,
-            width=_env_int('WHISK_SEARCH_WIDTH',4,2,12),seed=seed,own_score_weight=own_score_weight)
+            width=_env_int('WHISK_SEARCH_WIDTH',4,2,12),seed=seed,own_score_weight=own_score_weight,reservation_first=reservation_first)
 
     def choose_action(self,state,bot_mark):
         decision=self.choose_decision(state,bot_mark)
@@ -74,5 +74,5 @@ class SearchSession:
         ])
 
 
-def create_bot_session(seed=0,own_score_weight=1.0,time_limit=None,max_depth=None):
-    return SearchSession(seed=seed,own_score_weight=own_score_weight,time_limit=time_limit,max_depth=max_depth)
+def create_bot_session(seed=0,own_score_weight=1.0,time_limit=None,max_depth=None,reservation_first=None):
+    return SearchSession(seed=seed,own_score_weight=own_score_weight,time_limit=time_limit,max_depth=max_depth,reservation_first=reservation_first)

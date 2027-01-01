@@ -950,6 +950,8 @@ def test_demo_hides_current_moves_and_scores_in_separate_player_sessions(monkeyp
             assert len(snapshots)==4 and len(retries)==2
             assert snapshots[0][0].engine.own_score_weight==1.0
             assert snapshots[1][0].engine.own_score_weight==1.0
+            assert snapshots[0][0].engine.reservation_first is True
+            assert snapshots[1][0].engine.reservation_first is False
             for a,b in ((snapshots[0],snapshots[1]),(snapshots[2],snapshots[3])):
                 assert a[0] is not b[0]
                 assert a[1]==Mark.O and b[1]==Mark.X

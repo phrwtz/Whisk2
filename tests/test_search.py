@@ -6,9 +6,9 @@ import time
 import pytest
 
 from backend.app.agents.env import WhiskEnv
-from backend.app.agents.search import Position, SearchEngine, placed, rank_moves, solve_matrix
+from backend.app.agents.search import Position, SearchEngine, placed, rank_moves, solve_matrix, potential
 from backend.app.agents.search_adapter import create_bot_session, SearchSession
-from backend.app.game import GameState, Mark, Piece, score_for_move
+from backend.app.game import GameState, Mark, Piece, score_for_move, WINDOW_DEFS
 
 
 def state_with(ours=(), theirs=(), score=0, opp_score=0):
@@ -149,3 +149,80 @@ def test_aggressive_search_keeps_winning_and_blocking_tactics():
     move,_=engine.choose(state,Mark.O)
     assert move==(0,3)
     assert state==before
+
+
+def test_cached_line_prospects_match_coordinate_reference_with_expiration():
+    def reference(queue,opponent):
+        result=0.0
+        for horizon in (1,2,3):
+            own={divmod(a,8) for a in queue[max(0,len(queue)+horizon-5):]}
+            other={divmod(a,8) for a in opponent[max(0,len(opponent)+horizon-5):]}
+            best=0.0
+            for length,windows in WINDOW_DEFS.items():
+                for cells,before,after in windows:
+                    line=set(cells)
+                    count=len(line & own)
+                    missing=length-count
+                    if count and missing<=horizon and not line & other and before not in own and after not in own:
+                        value={3:1,4:4,5:9}[length]*(.56**missing)*(.78**(horizon-1))
+                        best=max(best,value)
+            result+=best
+        return result
+    rng=random.Random(891)
+    for _ in range(200):
+        count=rng.randrange(6)
+        cells=rng.sample(range(64),count+5)
+        ours,theirs=tuple(cells[:count]),tuple(cells[count:])
+        assert potential(ours,theirs)==pytest.approx(reference(ours,theirs),abs=1e-12)
+        assert potential(theirs,ours)==pytest.approx(reference(theirs,ours),abs=1e-12)
+
+
+def test_quiet_defensive_move_survives_the_search_beam():
+    pos=Position((58,60,9,16),(53,8,46,2,38),10,10)
+    # This square disrupts a developing line without denying points this turn.
+    assert placed(pos.theirs,11)[1]==0
+    new_queue,_=placed(pos.ours,11)
+    assert potential(pos.theirs,new_queue)<potential(pos.theirs,pos.ours)
+    ranked,critical=rank_moves(pos)
+    assert 11 in critical
+    engine=SearchEngine()
+    engine.deadline=time.perf_counter()+5
+    assert 11 in engine.candidates(pos,True,2)
+
+
+@pytest.mark.parametrize('opponent,block', [((0,1,2),(0,3)),((0,1,2,3),(0,4))])
+def test_search_blocks_large_threat_instead_of_taking_one_point(opponent,block):
+    state=state_with((16,17),opponent)
+    original=deepcopy(state)
+    engine=SearchEngine(time_limit=1,max_depth=1,seed=17)
+    assert engine.choose(state,Mark.O)[0]==block
+    session=SearchSession()
+    fallback=session.fallback_decision(state,Mark.O)
+    assert (fallback.row,fallback.col)==block
+    assert state==original
+
+
+def test_equal_attacking_and_defensive_plans_share_probability():
+    # Two equally good plans plus a clearly weaker plan. Input order must not
+    # collapse all deliberate sampling onto the first good plan.
+    probabilities,_=solve_matrix([[0,0],[0,0],[-9,-9]],iterations=1000)
+    assert probabilities[0]==pytest.approx(probabilities[1],abs=.01)
+    assert probabilities[2]<.002
+
+
+def test_contested_moves_follow_known_order_without_seeing_opponent_choice():
+    pos=Position((16,17),(0,1,2),0,0)
+    first=SearchEngine(reservation_first=True)
+    second=SearchEngine(reservation_first=False)
+    unknown=SearchEngine()
+    for engine in (first,second,unknown):
+        engine.deadline=time.perf_counter()+5
+        engine.nodes=0
+    moves,replies=[3,18],[3,4]
+    wins_reservation=first.value(pos.joint(3,4),0)
+    loses_reservation=second.value(pos.joint(18,3),0)
+    assert wins_reservation!=loses_reservation
+    assert first.matrix(pos,moves,replies,1)[0][0]==wins_reservation
+    assert second.matrix(pos,moves,replies,1)[0][0]==loses_reservation
+    assert unknown.matrix(pos,moves,replies,1)[0][0]==pytest.approx((wins_reservation+loses_reservation)/2)
+    assert create_bot_session().engine.reservation_first is None

@@ -13,3 +13,19 @@ The macOS native handoff scripts previously compiled against Chrome and Safari, 
 Reproduction commands and hosting requirements are in README.md.
 
 Game Options ends the current game, waits for bot cancellation, and retains the server, relay, invitation keys, and browser sockets. Tests cover all mode transitions and invited-player waiting/rejoining. The animation harness pauses O and X hands during travel and checks that board marks remain absent through duplicate state snapshots and queued animations, appear on arrival, and cannot reappear after returning to options. Local and reduced-motion views remain immediate.
+
+
+The defensive Search update adds checks for coordinate-based equivalence of cached line prospects with FIFO expiration, retaining quiet defensive moves in a narrow search beam, blocking four/five-in-a-row threats ahead of a one-point move, spreading probability across equally good plans, and known first/second reservation-order payoffs. Demo sessions remain independently seeded and equally weighted; no pending opponent move is passed to the initial search.
+
+A preliminary comparison against the previous balanced Search (`18567e6`) played six games with paired opening seeds and swapped colors. Both engines received 0.25 seconds per decision with an eight-turn depth ceiling. Moves used the same hidden board snapshot and authoritative paired scoring; O reserved first and contested moves retried legally. The updated engine won four games and lost two. Six games leave substantial uncertainty about its long-run win rate; normal Demo still uses two seconds per decision.
+
+| Opening seed | Updated color | Updated score | Previous score |
+| --- | --- | --- | --- |
+| 12 | O | 51 | 30 |
+| 12 | X | 51 | 48 |
+| 37 | O | 54 | 33 |
+| 37 | X | 46 | 54 |
+| 81 | O | 53 | 26 |
+| 81 | X | 51 | 53 |
+
+In five fixed-position two-second probes, cached line enumeration allowed roughly four to five times as many evaluated positions as the previous implementation while including additional defensive candidates. The updated tests check that the optimization preserves line-potential values, terminal priorities, and legal moves.
