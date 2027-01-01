@@ -11,3 +11,5 @@ Browser harnesses cover Local, computer play, Demo, invitation waiting, and exac
 The macOS native handoff scripts previously compiled against Chrome and Safari, and the installed launcher signature was verified. Its live native confirmation dialog cannot be controlled by the browser test tool; that final OS-level step was not automatically verified. Temporary test servers and public relays are stopped after checks.
 
 Reproduction commands and hosting requirements are in README.md.
+
+Game Options ends the current game, waits for bot cancellation, and retains the server, relay, invitation keys, and browser sockets. Tests cover all mode transitions and invited-player waiting/rejoining. The animation harness pauses O and X hands during travel and checks that board marks remain absent through duplicate state snapshots and queued animations, appear on arrival, and cannot reappear after returning to options. Local and reduced-motion views remain immediate.

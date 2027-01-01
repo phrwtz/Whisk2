@@ -198,3 +198,40 @@ def test_failed_relay_leaves_mode_choices_available_and_can_retry(hosted):
         host.send_json({'type':'set_mode','mode':'remote'})
         assert receive(host,'invitation')['url'].startswith('https://retry.lhr.life/')
         assert receive(host,'state')['players']['O']=='O'
+
+
+def test_host_can_return_to_options_and_reuse_server_and_invitation(hosted):
+    host_key, guest_key, invitation = hosting.host_key, hosting.guest_key, hosting.invitation
+    with hosted.websocket_connect('/ws') as host, hosted.websocket_connect('/ws') as guest:
+        receive(host,'lobby');receive(guest,'lobby')
+        host.send_json({'type':'join','mode':'remote','host_key':host_key})
+        receive(host,'joined');receive(host,'state')
+        guest.send_json({'type':'join','mode':'remote','invite_key':guest_key})
+        receive(guest,'joined');receive(guest,'state')
+        guest.send_json({'type':'game_options'})
+        assert receive(guest,'error')['message']=='Only the host can return to game options.'
+        host.send_json({'type':'move','row':0,'col':0})
+        receive(host,'state',lambda s:s['pending']['O'])
+        host.send_json({'type':'game_options'})
+        assert receive(host,'game_options')['host'] is True
+        assert receive(guest,'game_options')['host'] is False
+        assert receive(host,'lobby')['mode'] is None
+        assert manager.players=={} and manager.state.pending['O'] is None
+        guest.send_json({'type':'move','row':1,'col':1})
+        assert receive(guest,'error')['message']=='You must join first.'
+        for mode in ('local','human_vs_bot','demo'):
+            host.send_json({'type':'join','mode':mode,'host_key':host_key})
+            receive(host,'joined');receive(host,'state')
+            task=manager.bot_move_task
+            host.send_json({'type':'game_options'})
+            receive(host,'game_options');receive(host,'lobby')
+            assert manager.bot_move_task is None
+            if task is not None: assert task.done()
+            assert manager.mode is None and manager.state.turn==0
+        host.send_json({'type':'join','mode':'remote','host_key':host_key})
+        assert receive(host,'joined')['invitation']==invitation
+        assert receive(guest,'lobby',lambda s:s['mode']=='remote')['players']['O']=='O'
+        guest.send_json({'type':'join','mode':'remote','invite_key':guest_key})
+        receive(guest,'joined')
+        assert receive(guest,'state')['pieces']==[]
+        assert hosting.host_key==host_key and hosting.guest_key==guest_key

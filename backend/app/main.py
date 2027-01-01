@@ -288,9 +288,7 @@ def evict_leftover_for_single_player_mode(host_ws_id: str) -> None:
         del manager.players[Mark.X]
         manager.state.pending[Mark.X] = None
 
-    for lobby_ws_id in list(manager.lobby_clients.keys()):
-        if lobby_ws_id != host_ws_id:
-            manager.lobby_clients.pop(lobby_ws_id, None)
+    # Keep waiting invitation sockets subscribed for the next Remote game.
 
 
 async def broadcast_state(refresh: bool = False) -> None:
@@ -974,6 +972,27 @@ async def ws_endpoint(ws: WebSocket) -> None:
                             "message": game_over_message(winner_mark),
                             "winner": winner_mark,
                         })
+
+            # --------------- RETURN TO GAME OPTIONS ---------------
+            elif mtype == "game_options":
+                if manager.ws_to_mark.get(ws_id) != Mark.O:
+                    await manager.send(ws, {"type": "error", "message": "Only the host can return to game options."})
+                    continue
+                previous = list(manager.players.values())
+                lobby = dict(manager.lobby_clients)
+                for player_ws_id, player_mark in manager.ws_to_mark.items():
+                    lobby[player_ws_id] = manager.players[player_mark].ws
+                bot_task = manager.bot_move_task
+                manager.reset()
+                if bot_task is not None:
+                    try:
+                        await bot_task
+                    except asyncio.CancelledError:
+                        pass
+                manager.lobby_clients = lobby
+                for player in previous:
+                    await manager.send(player.ws, {"type": "game_options", "host": player.mark == Mark.O})
+                await broadcast_lobby()
 
             # --------------- NEW GAME ---------------
             elif mtype == "new_game":

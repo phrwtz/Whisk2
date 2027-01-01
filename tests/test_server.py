@@ -797,7 +797,7 @@ def test_demo_mode_move_log_cleared_on_game_over(monkeypatch):
     manager.reset()
 
 
-def test_human_vs_bot_join_evicts_leftover_x_and_lobby_sockets():
+def test_human_vs_bot_join_evicts_leftover_x_but_keeps_lobby_subscribers():
     manager.reset()
     client = TestClient(app)
 
@@ -832,10 +832,10 @@ def test_human_vs_bot_join_evicts_leftover_x_and_lobby_sockets():
         assert state["mode"] == "human_vs_bot"
         assert state["players"]["X"] == "Red"
 
-        # Guardrail: stale X player and stale lobby sockets are no longer tracked.
+        # Stale X cannot play, while waiting invitation tabs still get lobby updates.
         assert Mark.X not in manager.players
         assert list(manager.ws_to_mark.values()) == [Mark.O]
-        assert manager.lobby_clients == {}
+        assert len(manager.lobby_clients) == 1
 
     manager.reset()
 

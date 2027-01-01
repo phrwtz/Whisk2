@@ -76,6 +76,28 @@ def run_harness(base_url,browser_path=None):
             assert not errors,errors
             print('PASS: mode choices stay hidden through the delayed handshake; the ready board replaces the waiting screen',flush=True)
 
+            socket.send(json.dumps({'type':'game_options','host':False}))
+            page.wait_for_function('waitingForInvitation && myMark === null')
+            assert not page.locator('#setup').is_visible()
+            before=sum(m['type']=='join' for m in outgoing)
+            socket.send(json.dumps({'type':'lobby','mode':None,'players':{'O':None,'X':None}}))
+            page.wait_for_function('lobbyMode === null')
+            assert sum(m['type']=='join' for m in outgoing)==before
+            socket.send(json.dumps({'type':'lobby','mode':'local','players':{'O':'Blue','X':'Red'}}))
+            page.wait_for_function('lobbyMode === "local"')
+            assert sum(m['type']=='join' for m in outgoing)==before
+            socket.send(json.dumps({'type':'lobby','mode':'remote','players':{'O':'O','X':None}}))
+            page.wait_for_function('launchAutoJoined')
+            socket.send(json.dumps({'type':'joined','mark':'X'}))
+            socket.send(json.dumps({
+                'type':'state','turn':0,'mode':'remote','players':{'O':'O','X':'X'},
+                'pieces':[],'scores':{'O':0,'X':0},'pending':{'O':False,'X':False},
+                'game_over':False,'refresh':False,'highlight':[],
+            }))
+            page.wait_for_function('!waitingForInvitation')
+            assert page.locator('#game').is_visible()
+            print('PASS: invited player waits during mode selection and Local, then rejoins the next Remote game',flush=True)
+
             page.route('**/static/app.js*',lambda route:route.abort())
             page.reload()
             assert '?' not in page.url

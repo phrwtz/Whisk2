@@ -54,13 +54,13 @@ def run_harness(base_url,bot_seed,browser_path=None):
             page.wait_for_function('serverPieces.length === 2')
             assert page.locator('.cell[data-row="0"][data-col="1"] .cell-mark').inner_text()=='X'
             assert not errors,errors
-            context.close()
-            print('PASS: shared-screen blue/red turns are immediate, with no names or move animations',flush=True)
-
-            context=browser.new_context()
-            page=context.new_page()
-            page.goto(f'{base_url}/?bot_seed={bot_seed}')
-            page.wait_for_function('ws && ws.readyState === WebSocket.OPEN')
+            page.evaluate('window.__originalSocket = ws')
+            page.click('#gameOptionsBtn')
+            page.wait_for_function('myMark === null && modeChosen === null')
+            assert page.locator('#setup').is_visible()
+            assert not page.locator('#serverSetup').is_visible()
+            assert page.evaluate('ws === window.__originalSocket')
+            print('PASS: Local returns to game choices on the same server and socket',flush=True)
             page.click('#humanVsBotBtn')
             page.wait_for_function('myMark === "O" && modeChosen === "human_vs_bot"')
             page.click('.cell[data-row="0"][data-col="0"]')
@@ -68,17 +68,21 @@ def run_harness(base_url,bot_seed,browser_path=None):
             assert 'Search player' in page.locator('#activeBotPlayer').inner_text()
             assert 'Blue:' in page.locator('#scores').inner_text()
             assert 'Red:' in page.locator('#scores').inner_text()
-            context.close()
-            print('PASS: computer game starts without names and displays the active search player',flush=True)
-
-            context=browser.new_context()
-            page=context.new_page()
-            page.goto(base_url)
-            page.wait_for_function('ws && ws.readyState === WebSocket.OPEN')
+            page.click('#gameOptionsBtn')
+            page.wait_for_function('myMark === null && modeChosen === null')
+            assert page.locator('.move-hand-layer').count()==0
+            assert page.evaluate('ws === window.__originalSocket')
+            print('PASS: Computer returns to options and cancels outstanding move animations',flush=True)
             page.click('#demoBtn')
             page.wait_for_function('serverPieces.some(p => p.mark === "O") && serverPieces.some(p => p.mark === "X")',timeout=20000)
+            page.click('#gameOptionsBtn')
+            page.wait_for_function('myMark === null && modeChosen === null')
+            page.wait_for_timeout(1200)
+            assert page.evaluate('serverPieces.length === 0 && ws === window.__originalSocket')
+            assert page.locator('.move-hand-layer').count()==0
+            assert not errors,errors
             context.close()
-            print('PASS: Demo still plays blue and red',flush=True)
+            print('PASS: Demo returns to options and stays stopped',flush=True)
         finally:
             browser.close()
 

@@ -149,6 +149,9 @@ let lastScoreFlashSignature = '';
 let gameOverMediaUntil = 0;
 let visiblePieceKeys = new Set();
 let moveAnimationQueue = Promise.resolve();
+let moveAnimationGeneration = 0;
+const pendingAnimatedPieces = new Map();
+const activeMoveAnimations = new Set();
 let suppressOpponentRevealAnimationOnce = false;
 const botSeedParam = new URLSearchParams(window.location.search).get('bot_seed');
 const botSeed = botSeedParam !== null && botSeedParam !== '' ? Number(botSeedParam) : null;
@@ -275,6 +278,7 @@ function showGame() {
   setupEl.classList.add('hidden');
   gameEl.classList.remove('hidden');
   if (newGameBtn) newGameBtn.classList.remove('hidden');
+  document.getElementById('gameOptionsBtn').classList.toggle('hidden', myMark !== 'O');
   updateInstructionsButtonState();
 }
 
@@ -715,80 +719,77 @@ function detectAppearingPieces(nextPieces) {
   return appearing;
 }
 
-function animateMoveDrop(mark, row, col) {
-  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    return Promise.resolve();
+function cancelMoveAnimations() {
+  moveAnimationGeneration += 1;
+  for (const entry of activeMoveAnimations) {
+    if (entry.animation) entry.animation.cancel();
+    entry.layer.remove();
   }
+  activeMoveAnimations.clear();
+  pendingAnimatedPieces.clear();
+  visiblePieceKeys.clear();
+  moveAnimationQueue = Promise.resolve();
+}
 
+function revealAnimatedPiece(piece, generation) {
+  const key = pieceKey(piece);
+  if (generation !== moveAnimationGeneration || pendingAnimatedPieces.get(key) !== piece) return;
+  pendingAnimatedPieces.delete(key);
+  render();
+}
+
+async function animateMoveDrop(piece, generation) {
+  const {mark, row, col} = piece;
+  if (generation !== moveAnimationGeneration || pendingAnimatedPieces.get(pieceKey(piece)) !== piece) return;
   const target = boardEl.querySelector(`.cell[data-row="${row}"][data-col="${col}"]`);
-  if (!target) return Promise.resolve();
-
-  const targetRect = target.getBoundingClientRect();
-  const targetX = targetRect.left + targetRect.width / 2;
-  const targetY = targetRect.top + targetRect.height / 2;
-
-  const originX = mark === 'O' ? 36 : window.innerWidth - 36;
-  const originY = window.innerHeight - 36;
-
+  if (!target) {
+    revealAnimatedPiece(piece, generation);
+    return;
+  }
+  const rect = target.getBoundingClientRect();
+  const origin = {left: `${mark === 'O' ? 36 : window.innerWidth - 36}px`, top: `${window.innerHeight - 36}px`, opacity: 0.2};
+  const destination = {left: `${rect.left + rect.width / 2}px`, top: `${rect.top + rect.height / 2 - 10}px`, opacity: 1};
   const layer = document.createElement('div');
   layer.className = 'move-hand-layer';
   const hand = document.createElement('div');
   hand.className = `move-hand move-hand-${mark}`;
-  hand.innerHTML =
-    `<span class="move-hand-emoji">🤏</span>` +
-    `<span class="move-hand-token move-hand-token-${mark}">${mark}</span>`;
+  hand.innerHTML = `<span class="move-hand-emoji">🤏</span><span class="move-hand-token move-hand-token-${mark}">${mark}</span>`;
+  hand.style.transform = 'translate(-50%, -50%)';
   layer.appendChild(hand);
   document.body.appendChild(layer);
-
-  hand.style.left = `${originX}px`;
-  hand.style.top = `${originY}px`;
-  hand.style.transform = 'translate(-50%, -50%) scale(0.95)';
-  hand.style.opacity = '0.2';
-
-  return new Promise((resolve) => {
-    const travelMs = 450;
-    const dropMs = 100;
-    const retreatMs = 450;
-
-    requestAnimationFrame(() => {
-      hand.style.transition = `left ${travelMs}ms ease-out, top ${travelMs}ms ease-out, opacity 120ms ease-out, transform ${travelMs}ms ease-out`;
-      hand.style.left = `${targetX}px`;
-      hand.style.top = `${targetY - 10}px`;
-      hand.style.opacity = '1';
-      hand.style.transform = 'translate(-50%, -50%) scale(1)';
-    });
-
-    window.setTimeout(() => {
-      hand.classList.add('dropping');
-      window.setTimeout(() => {
-        hand.classList.remove('dropping');
-        hand.style.transition = `left ${retreatMs}ms ease-in, top ${retreatMs}ms ease-in, opacity ${retreatMs}ms ease-in, transform ${retreatMs}ms ease-in`;
-        hand.style.left = `${originX}px`;
-        hand.style.top = `${originY}px`;
-        hand.style.opacity = '0.1';
-        hand.style.transform = 'translate(-50%, -50%) scale(0.92)';
-
-        window.setTimeout(() => {
-          layer.remove();
-          resolve();
-        }, retreatMs);
-      }, dropMs);
-    }, travelMs);
-  });
+  const entry = {layer, animation: null};
+  activeMoveAnimations.add(entry);
+  try {
+    entry.animation = hand.animate([origin, destination], {duration: 450, easing: 'ease-out', fill: 'forwards'});
+    await entry.animation.finished;
+    if (generation !== moveAnimationGeneration) return;
+    // Reveal only after the browser has finished moving the hand onto the square.
+    hand.classList.add('dropping');
+    revealAnimatedPiece(piece, generation);
+    await new Promise(resolve => window.setTimeout(resolve, 100));
+    if (generation !== moveAnimationGeneration) return;
+    hand.classList.remove('dropping');
+    entry.animation = hand.animate([destination, {...origin, opacity: 0.1}], {duration: 450, easing: 'ease-in', fill: 'forwards'});
+    await entry.animation.finished;
+  } catch (_) {
+    // A cancelled game must not reveal a mark from its old animation.
+    revealAnimatedPiece(piece, generation);
+  } finally {
+    layer.remove();
+    activeMoveAnimations.delete(entry);
+  }
 }
 
 function queueMoveAnimations(pieces, options = {}) {
-  if (modeChosen === MODE_LOCAL) return; // Shared-screen moves appear immediately.
-  if (!pieces || pieces.length === 0) return;
-  const simultaneous = !!options.simultaneous;
-  if (simultaneous) {
-    moveAnimationQueue = moveAnimationQueue.then(
-      () => Promise.all(pieces.map((p) => animateMoveDrop(p.mark, p.row, p.col))).then(() => undefined)
-    );
-    return;
-  }
-  for (const p of pieces) {
-    moveAnimationQueue = moveAnimationQueue.then(() => animateMoveDrop(p.mark, p.row, p.col));
+  if (modeChosen === MODE_LOCAL || !pieces || pieces.length === 0) return;
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const generation = moveAnimationGeneration;
+  // Reserve these marks before rendering, including those waiting in the queue.
+  for (const p of pieces) pendingAnimatedPieces.set(pieceKey(p), p);
+  if (options.simultaneous) {
+    moveAnimationQueue = moveAnimationQueue.then(() => Promise.all(pieces.map(p => animateMoveDrop(p, generation))));
+  } else {
+    for (const p of pieces) moveAnimationQueue = moveAnimationQueue.then(() => animateMoveDrop(p, generation));
   }
 }
 
@@ -846,6 +847,8 @@ function render() {
     const idx = p.row * 8 + p.col;
     const cell = cells[idx];
     if (!cell) continue;
+    cell.disabled = true;
+    if (pendingAnimatedPieces.has(pieceKey(p))) continue;
 
     const markEl = document.createElement('span');
     markEl.className = 'cell-mark';
@@ -1011,6 +1014,45 @@ function connect() {
 
 function handleMessage(msg) {
   switch (msg.type) {
+    case 'game_options': {
+      clearDemoAutoRestartTimer();
+      demoAutoRejoinPending = false;
+      if (scoreFlashTimer) window.clearTimeout(scoreFlashTimer);
+      scoreFlashTimer = null;
+      isScoreFlashActive = false;
+      scoreFlashExpiresAt = 0;
+      lastScoreFlashSignature = '';
+      gameOverMediaUntil = 0;
+      cancelMoveAnimations();
+      closeInstructionsModal();
+      myMark = null;
+      modeChosen = selectedJoinMode = lobbyMode = lobbyHostName = null;
+      players = {O: null, X: null};
+      scores = {O: 0, X: 0};
+      pendingFlags = {O: false, X: false};
+      serverPieces = [];
+      highlightedCells.clear();
+      opponentJoinAnnounced = false;
+      suppressOpponentRevealAnimationOnce = false;
+      invitationCard.classList.add('hidden');
+      messagesEl.textContent = '';
+      resetBotAnalysisPanel();
+      resetModeButtons();
+      launchAutoJoined = !!msg.host;
+      waitingForInvitation = !msg.host;
+      document.documentElement.classList.toggle('joining-invitation', waitingForInvitation);
+      if (waitingForInvitation) {
+        invitationWaitingEl.setAttribute('aria-busy', 'true');
+        updateInvitationWait('O returned to game options. Please wait for O to start another Remote game.');
+      }
+      showSetup();
+      updatePreJoinUiFromLobby();
+      setScoresUI();
+      render();
+      if (msg.host) setStatusMessage('Choose a game. The previous game has ended.');
+      break;
+    }
+
     case 'joined': {
       myMark = msg.mark;
       if (msg.invitation) showInvitation(msg.invitation);
@@ -1032,7 +1074,7 @@ function handleMessage(msg) {
       lobbyHostName = msg.players?.O || null;
       if (!myMark) {
         updatePreJoinUiFromLobby();
-        const autoMode = inviteKey ? MODE_REMOTE : (launchParameters.get('mode') || (hostKey && lobbyMode === MODE_REMOTE ? MODE_REMOTE : null));
+        const autoMode = inviteKey ? (lobbyMode === MODE_REMOTE && lobbyHostName ? MODE_REMOTE : null) : (launchParameters.get('mode') || (hostKey && lobbyMode === MODE_REMOTE ? MODE_REMOTE : null));
         if (!launchAutoJoined && [MODE_LOCAL, MODE_REMOTE, MODE_HUMAN_VS_BOT, MODE_DEMO].includes(autoMode)) {
           launchAutoJoined = true;
           selectedJoinMode = autoMode;
@@ -1272,6 +1314,11 @@ function handleMessage(msg) {
       }
 
       if (msg.pieces) {
+        if (msg.pieces.length === 0) cancelMoveAnimations();
+        const currentKeys = new Set(msg.pieces.map(pieceKey));
+        for (const key of pendingAnimatedPieces.keys()) {
+          if (!currentKeys.has(key)) pendingAnimatedPieces.delete(key);
+        }
         let appearing = detectAppearingPieces(msg.pieces);
         if (skipNextStateAnimations) {
           appearing = [];
@@ -1339,6 +1386,10 @@ localBtn.addEventListener('click', () => setMode(MODE_LOCAL));
 remoteBtn.addEventListener('click', () => setMode(MODE_REMOTE));
 if (humanVsBotBtn) humanVsBotBtn.addEventListener('click', () => setMode(MODE_HUMAN_VS_BOT));
 if (demoBtn) demoBtn.addEventListener('click', () => setMode(MODE_DEMO));
+
+document.getElementById('gameOptionsBtn').addEventListener('click', () => {
+  if (myMark === 'O') send({type: 'game_options'});
+});
 
 if (newGameBtn) {
   newGameBtn.addEventListener('click', () => {

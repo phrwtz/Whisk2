@@ -55,6 +55,8 @@ After that one-time installation, click **Set up local server** on the Pages sit
 - **Play Against Computer** runs the Search player locally. Blue is the human; red is the computer. The additional half-second bot pause remains in place.
 - **Demo** uses Search for both blue and red, starting with the first move. Every move waits at least one second.
 
+Use **Game Options** beside **New Game** to end the current game and choose another mode on the same server. In Remote, only O (the host) has this control; X waits and rejoins automatically if O starts Remote again. The invitation link stays valid while the server and relay keep running.
+
 No player names are requested; Remote uses O and X, while other modes use Blue and Red. Remote moves remain private until both players move. The board and scores live in the Python process on O’s computer, not on GitHub Pages or a hosted game backend. Nothing is persisted when that process stops.
 
 Remote internet play uses **localhost.run** as an HTTPS transport relay, through the system OpenSSH client already included on macOS. It needs an internet connection but no relay account or router port forwarding. Whisk pins the relay’s published SSH host key and does not use your private SSH keys or SSH agent. The local server stays bound to loopback; only its game port is forwarded. Stop the host Terminal with Control-C to stop both the game and relay. Keep the host awake while playing. Free relay addresses are temporary and can rotate or expire; start Remote again if an invitation stops working. See the [relay documentation](https://localhost.run/docs) and [host-key verification](https://localhost.run/docs/security).
