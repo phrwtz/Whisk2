@@ -1,144 +1,109 @@
 #!/usr/bin/env python3
-"""Tiny frontend harness for bot-mode UI regression checks.
+"""Browser checks for color-labelled local, computer, and demo modes.
 
-Usage:
-  python scripts/frontend_bot_harness.py --bot-seed 123 --port 8765
-
-Requires:
-  pip install playwright
-  playwright install chromium
+Requires playwright plus its Chromium browser, or --browser-path to Chrome.
 """
-
 from __future__ import annotations
-
 import argparse
+import os
+from pathlib import Path
 import subprocess
 import sys
 import time
 import urllib.request
-from pathlib import Path
 
 
-def wait_http_ready(url: str, timeout_s: float = 15.0) -> None:
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
+def wait_http_ready(url,timeout_s=15):
+    deadline=time.monotonic()+timeout_s
+    while time.monotonic()<deadline:
         try:
-            with urllib.request.urlopen(url, timeout=1.0) as resp:
-                if 200 <= resp.status < 500:
+            with urllib.request.urlopen(url,timeout=1) as response:
+                if response.status==200:
                     return
-        except Exception:
+        except OSError:
             pass
-        time.sleep(0.2)
-    raise RuntimeError(f"Server did not become ready at {url}")
+        time.sleep(.1)
+    raise RuntimeError('Local server did not start')
 
 
-def run_harness(base_url: str, bot_seed: int) -> None:
-    try:
-        from playwright.sync_api import sync_playwright
-    except Exception as exc:
-        raise RuntimeError(
-            "Playwright is required. Install with: pip install playwright && playwright install chromium"
-        ) from exc
-
-    url = f"{base_url}/?bot_seed={bot_seed}"
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        page = browser.new_page()
-        page.goto(url, wait_until="networkidle")
-
-        # Scenario A: human_vs_bot (play against computer)
-        page.fill("#nameInput", "HarnessUser")
-        page.click("#humanVsBotBtn")
-        assert page.locator("#joinBtn").is_enabled(), "Join button should be enabled after name+mode"
-        page.click("#joinBtn")
-
-        page.wait_for_function(
-            "document.querySelector('#messages') && document.querySelector('#messages').innerText.includes('Joined. Waiting for game state')",
-            timeout=10_000,
-        )
-        page.wait_for_function(
-            "document.querySelector('#messages') && document.querySelector('#messages').innerText.includes('your move against WhiskBot')",
-            timeout=10_000,
-        )
-
-        page.click(".cell[data-row='0'][data-col='0']")
-        page.wait_for_function(
-            "document.querySelector('#analysisPanel') && document.querySelector('#analysisPanel').innerText.includes('WhiskBot')",
-            timeout=10_000,
-        )
-        page.wait_for_function(
-            """
-            (() => {
-              const cells = [...document.querySelectorAll('.cell')];
-              let hasO = false;
-              let hasX = false;
-              for (const c of cells) {
-                if (c.textContent === 'O') hasO = true;
-                if (c.textContent === 'X') hasX = true;
-              }
-              return hasO && hasX;
-            })()
-            """,
-            timeout=10_000,
-        )
-
-        # Scenario B: bot_vs_bot (watch computer self-play)
-        page.click("#newGameBtn")
-        page.wait_for_timeout(250)
-        page.click("#botVsBotBtn")
-        page.wait_for_timeout(100)
-        page.wait_for_function(
-            "document.querySelector('#messages') && document.querySelector('#messages').innerText.toLowerCase().includes('playing against itself')",
-            timeout=10_000,
-        )
-        page.wait_for_function(
-            """
-            (() => {
-              const cells = [...document.querySelectorAll('.cell')];
-              return cells.some((c) => c.textContent === 'O') && cells.some((c) => c.textContent === 'X');
-            })()
-            """,
-            timeout=10_000,
-        )
-
-        browser.close()
-
-
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Frontend bot-mode UI harness")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--bot-seed", type=int, default=123)
-    return parser.parse_args()
-
-
-def main() -> None:
-    args = parse_args()
-    repo_root = Path(__file__).resolve().parents[1]
-    base_url = f"http://{args.host}:{args.port}"
-
-    server_cmd = [
-        sys.executable,
-        "-m",
-        "uvicorn",
-        "backend.app.main:app",
-        "--host",
-        args.host,
-        "--port",
-        str(args.port),
-    ]
-    server = subprocess.Popen(server_cmd, cwd=str(repo_root))
-    try:
-        wait_http_ready(base_url)
-        run_harness(base_url=base_url, bot_seed=args.bot_seed)
-        print("Frontend bot harness passed.")
-    finally:
-        server.terminate()
+def run_harness(base_url,bot_seed,browser_path=None):
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as playwright:
+        options={'headless':True}
+        if browser_path:
+            options['executable_path']=browser_path
+        browser=playwright.chromium.launch(**options)
         try:
-            server.wait(timeout=5)
+            context=browser.new_context()
+            page=context.new_page()
+            errors=[]
+            page.on('pageerror',lambda error:errors.append(str(error)))
+            page.goto(base_url)
+            page.wait_for_function('ws && ws.readyState === WebSocket.OPEN')
+            assert page.locator('#nameInput').count()==0
+            page.click('#localBtn')
+            page.wait_for_function('myMark === "O" && modeChosen === "local"')
+            assert 'Blue' in page.locator('#messages').inner_text()
+            page.click('.cell[data-row="0"][data-col="0"]')
+            page.wait_for_function('serverPieces.length === 1')
+            assert page.locator('.cell[data-row="0"][data-col="0"] .cell-mark').inner_text()=='O'
+            assert 'Red' in page.locator('#messages').inner_text()
+            assert page.locator('.move-hand-layer').count()==0
+            page.click('.cell[data-row="0"][data-col="1"]')
+            page.wait_for_function('serverPieces.length === 2')
+            assert page.locator('.cell[data-row="0"][data-col="1"] .cell-mark').inner_text()=='X'
+            assert not errors,errors
+            context.close()
+            print('PASS: shared-screen blue/red turns are immediate, with no names or move animations',flush=True)
+
+            context=browser.new_context()
+            page=context.new_page()
+            page.goto(f'{base_url}/?bot_seed={bot_seed}')
+            page.wait_for_function('ws && ws.readyState === WebSocket.OPEN')
+            page.click('#humanVsBotBtn')
+            page.wait_for_function('myMark === "O" && modeChosen === "human_vs_bot"')
+            page.click('.cell[data-row="0"][data-col="0"]')
+            page.wait_for_function('serverPieces.some(p => p.mark === "O") && serverPieces.some(p => p.mark === "X")',timeout=20000)
+            assert 'Search player' in page.locator('#activeBotPlayer').inner_text()
+            assert 'Blue:' in page.locator('#scores').inner_text()
+            assert 'Red:' in page.locator('#scores').inner_text()
+            context.close()
+            print('PASS: computer game starts without names and displays the active search player',flush=True)
+
+            context=browser.new_context()
+            page=context.new_page()
+            page.goto(base_url)
+            page.wait_for_function('ws && ws.readyState === WebSocket.OPEN')
+            page.click('#demoBtn')
+            page.wait_for_function('serverPieces.some(p => p.mark === "O") && serverPieces.some(p => p.mark === "X")',timeout=20000)
+            context.close()
+            print('PASS: Demo still plays blue and red',flush=True)
+        finally:
+            browser.close()
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--host',default='127.0.0.1')
+    parser.add_argument('--port',type=int,default=8765)
+    parser.add_argument('--bot-seed',type=int,default=123)
+    parser.add_argument('--browser-path')
+    args=parser.parse_args()
+    root=Path(__file__).resolve().parents[1]
+    env=os.environ.copy()
+    env.update(WHISK_BOT_ENGINE='search',WHISK_BOT_DELAY_MIN_SEC='0',WHISK_BOT_DELAY_MAX_SEC='0',WHISK_SEARCH_TIME_SEC='.05',WHISK_DEMO_DELAY_MIN_SEC='0',WHISK_DEMO_DELAY_MAX_SEC='0')
+    process=subprocess.Popen([sys.executable,'-B','-m','uvicorn','backend.app.main:app','--host',args.host,'--port',str(args.port)],cwd=root,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    try:
+        url=f'http://{args.host}:{args.port}'
+        wait_http_ready(url)
+        run_harness(url,args.bot_seed,args.browser_path)
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            server.kill()
+            process.kill();process.wait()
 
 
-if __name__ == "__main__":
+if __name__=='__main__':
     main()

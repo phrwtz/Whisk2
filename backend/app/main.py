@@ -41,6 +41,8 @@ from .game import (
 from .agents.env import WhiskEnv
 from .agents.encoding import ActionCodec, StateEncoder
 from .agents.human_adapter import BotCandidate, BotDecision, HumanVsAgentSession
+from .agents.search_adapter import create_bot_session, normalize_engine
+from .hosting import hosting
 
 # -------------------------------------------------------------------
 MODE_REMOTE = "remote"
@@ -84,7 +86,7 @@ class GameManager:
         self.local_next_mark = Mark.O
         if self.mode in (MODE_HUMAN_VS_BOT, MODE_DEMO):
             self.bot_seed = advance_bot_seed(self.bot_seed)
-            self.bot_session = HumanVsAgentSession(seed=self.bot_seed)
+            self.bot_session = create_bot_session(seed=self.bot_seed, engine=self.bot_engine)
         else:
             self.bot_session = None
 
@@ -104,15 +106,16 @@ class GameManager:
         self.local_next_mark = Mark.O
         self.game_id = str(uuid.uuid4())
         self.reset_on_next_join = False
-        self.bot_name = "WhiskBot"
+        self.bot_name = "Red"
+        self.bot_engine = normalize_engine(os.getenv("WHISK_BOT_ENGINE", "legacy"))
         self.bot_seed = fresh_bot_seed()
         self.bot_session: Optional[HumanVsAgentSession] = None
         self.bot_pending_decision: Optional[object] = None
         self.bot_move_task: Optional[asyncio.Task] = None
         self.bot_turn_nonce = 0
         self.local_player_names: Dict[Mark, str] = {
-            Mark.O: "Player O",
-            Mark.X: "Player X",
+            Mark.O: "Blue",
+            Mark.X: "Red",
         }
 
     def clear_demo_move_log(self, *, reason: str) -> None:
@@ -170,7 +173,7 @@ app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 @app.get("/")
 async def index() -> HTMLResponse:
     with open(FRONTEND_DIR / "index.html", "r", encoding="utf-8") as f:
-        return HTMLResponse(f.read())
+        return HTMLResponse(f.read().replace("<!-- WHISK_RUNTIME -->", "<script>window.WHISK_RUNTIME = " + json.dumps({"local": True, "remote": hosting.enabled}) + ";</script>"))
 
 @app.head("/")
 async def index_head() -> PlainTextResponse:
@@ -205,6 +208,7 @@ async def send_state(to_ws: WebSocket, viewer_mark: Optional[Mark] = None, refre
             "X": manager.state.pending[Mark.X] is not None,
         },
         "mode": manager.mode,
+        "bot_engine": manager.bot_engine,
         "local_next_mark": (
             manager.local_next_mark.value
             if manager.mode in (MODE_LOCAL, MODE_DEMO)
@@ -245,6 +249,7 @@ async def send_lobby(to_ws: WebSocket) -> None:
     await to_ws.send_text(json.dumps({
         "type": "lobby",
         "mode": manager.mode,
+        "bot_engine": manager.bot_engine,
         "players": {
             "O": (
                 manager.local_player_names.get(Mark.O)
@@ -314,9 +319,9 @@ async def broadcast_pending_flags() -> None:
 
 def game_over_message(winner: Optional[str]) -> str:
     if winner == "O":
-        return "Game over. O wins!"
+        return "Game over. Blue wins!"
     if winner == "X":
-        return "Game over. X wins!"
+        return "Game over. Red wins!"
     return "Game over. It's a tie!"
 
 
@@ -375,7 +380,7 @@ def _sample_action_from_scores(
 
 def _demo_rebalance_decision(mark: Mark, base_decision: BotDecision) -> BotDecision:
     """Reduce demo-mode spatial collapse while still using model guidance."""
-    if manager.bot_session is None:
+    if manager.bot_session is None or manager.bot_engine == "search":
         return base_decision
 
     env = WhiskEnv(mode="remote")
@@ -597,7 +602,7 @@ async def maybe_schedule_bot_move() -> None:
     if manager.bot_move_task is not None and not manager.bot_move_task.done():
         return
     if manager.bot_session is None:
-        manager.bot_session = HumanVsAgentSession(seed=manager.bot_seed)
+        manager.bot_session = create_bot_session(seed=manager.bot_seed, engine=manager.bot_engine)
 
     delay_min = _env_float("WHISK_BOT_DELAY_MIN_SEC", 1.0, min_value=0.0, max_value=10.0)
     delay_max = _env_float("WHISK_BOT_DELAY_MAX_SEC", 5.0, min_value=0.0, max_value=30.0)
@@ -613,7 +618,7 @@ async def maybe_schedule_bot_move() -> None:
 
     def _fallback_bot_decision() -> BotDecision:
         if manager.bot_session is None:
-            manager.bot_session = HumanVsAgentSession(seed=manager.bot_seed)
+            manager.bot_session = create_bot_session(seed=manager.bot_seed, engine=manager.bot_engine)
         env = WhiskEnv(mode="remote")
         env.state = deepcopy(manager.state)
         row, col = manager.bot_session.greedy.select_action(env, Mark.X, manager.bot_session.rng)
@@ -638,7 +643,7 @@ async def maybe_schedule_bot_move() -> None:
             if manager.state.pending[Mark.X] is not None:
                 return
             if manager.bot_session is None:
-                manager.bot_session = HumanVsAgentSession(seed=manager.bot_seed)
+                manager.bot_session = create_bot_session(seed=manager.bot_seed, engine=manager.bot_engine)
 
             state_snapshot = deepcopy(manager.state)
             try:
@@ -649,7 +654,10 @@ async def maybe_schedule_bot_move() -> None:
             except Exception:
                 decision = _fallback_bot_decision()
 
-            # Re-check state after background compute in case the turn changed.
+            # Give the human a brief pause before the bot submits its move.
+            await asyncio.sleep(0.5)
+
+            # Re-check state after computation and the pause in case the turn changed.
             if manager.mode != MODE_HUMAN_VS_BOT or manager.game_over:
                 return
             if Mark.O not in manager.players:
@@ -703,7 +711,7 @@ async def maybe_schedule_demo_move() -> None:
     if manager.bot_move_task is not None and not manager.bot_move_task.done():
         return
     if manager.bot_session is None:
-        manager.bot_session = HumanVsAgentSession(seed=manager.bot_seed)
+        manager.bot_session = create_bot_session(seed=manager.bot_seed, engine=manager.bot_engine)
 
     delay_min = _env_float("WHISK_DEMO_DELAY_MIN_SEC", 0.5, min_value=0.0, max_value=10.0)
     delay_max = _env_float("WHISK_DEMO_DELAY_MAX_SEC", 1.5, min_value=0.0, max_value=30.0)
@@ -720,7 +728,7 @@ async def maybe_schedule_demo_move() -> None:
 
     def _fallback_bot_decision(mark: Mark) -> BotDecision:
         if manager.bot_session is None:
-            manager.bot_session = HumanVsAgentSession(seed=manager.bot_seed)
+            manager.bot_session = create_bot_session(seed=manager.bot_seed, engine=manager.bot_engine)
         env = WhiskEnv(mode="remote")
         env.state = deepcopy(manager.state)
         row, col = manager.bot_session.greedy.select_action(env, mark, manager.bot_session.rng)
@@ -733,7 +741,7 @@ async def maybe_schedule_demo_move() -> None:
 
     def _random_demo_decision(mark: Mark) -> BotDecision:
         if manager.bot_session is None:
-            manager.bot_session = HumanVsAgentSession(seed=manager.bot_seed)
+            manager.bot_session = create_bot_session(seed=manager.bot_seed, engine=manager.bot_engine)
         env = WhiskEnv(mode="remote")
         env.state = deepcopy(manager.state)
         legal = env.legal_actions(mark)
@@ -763,7 +771,7 @@ async def maybe_schedule_demo_move() -> None:
             if manager.state.pending[moving_mark] is not None:
                 return
             if manager.bot_session is None:
-                manager.bot_session = HumanVsAgentSession(seed=manager.bot_seed)
+                manager.bot_session = create_bot_session(seed=manager.bot_seed, engine=manager.bot_engine)
 
             if expected_turn < 2:
                 decision = _random_demo_decision(moving_mark)
@@ -881,12 +889,25 @@ async def ws_endpoint(ws: WebSocket) -> None:
 
             # --------------- JOIN ---------------
             if mtype == "join":
-                name = (msg.get("name") or "").strip() or "Player"
+                name = "Blue"
                 requested_bot_seed = parse_bot_seed(msg.get("bot_seed"), manager.bot_seed)
+                try:
+                    requested_engine = normalize_engine(msg.get("bot_engine", manager.bot_engine))
+                except ValueError as exc:
+                    await ws.send_text(json.dumps({"type": "error", "message": str(exc)}))
+                    continue
                 requested_mode = normalize_mode(msg.get("mode"))
-                requested_local_x_name = parse_player_name(msg.get("x_name"), "Player X")
+                requested_local_x_name = "Red"
 
                 manager.prune_disconnected()
+                if hosting.enabled:
+                    expects_host = Mark.O not in manager.players
+                    if not hosting.check(msg, is_host=expects_host):
+                        await manager.send(ws, {"type": "error", "message": (
+                            "Blue must start this game from the host window." if expects_host
+                            else "Use the invitation link from blue to join as red."
+                        )})
+                        continue
                 if (
                     not manager.players
                     and manager.mode == MODE_DEMO
@@ -925,14 +946,16 @@ async def ws_endpoint(ws: WebSocket) -> None:
 
                 mark = manager.assign_mark()
 
+
                 # First player (O) may request a mode (or leave None)
                 if mark == Mark.O:
                     if requested_mode in VALID_MODES:
                         manager.mode = requested_mode
                     if manager.mode in (MODE_HUMAN_VS_BOT, MODE_DEMO):
                         manager.bot_seed = requested_bot_seed
+                        manager.bot_engine = requested_engine
                         manager.bot_turn_nonce += 1
-                        manager.bot_session = HumanVsAgentSession(seed=manager.bot_seed)
+                        manager.bot_session = create_bot_session(seed=manager.bot_seed, engine=manager.bot_engine)
                         manager.bot_pending_decision = None
                     else:
                         manager.cancel_bot_move_task()
@@ -971,6 +994,7 @@ async def ws_endpoint(ws: WebSocket) -> None:
                         })
                         continue
 
+                name = "Blue" if mark == Mark.O else "Red"
                 manager.players[mark] = PlayerConn(ws=ws, name=name, mark=mark)
                 if mark == Mark.O and manager.mode == MODE_LOCAL:
                     manager.local_player_names[Mark.O] = name
@@ -978,7 +1002,10 @@ async def ws_endpoint(ws: WebSocket) -> None:
                 manager.ws_to_mark[ws_id] = mark
                 manager.lobby_clients.pop(ws_id, None)
 
-                await manager.send(ws, {"type": "joined", "mark": mark.value})
+                joined = {"type": "joined", "mark": mark.value}
+                if hosting.enabled and mark == Mark.O and manager.mode == MODE_REMOTE:
+                    joined["invitation"] = hosting.invitation
+                await manager.send(ws, joined)
                 await broadcast_state()
                 await broadcast_lobby()
                 if mark == Mark.O and manager.mode == MODE_HUMAN_VS_BOT:
@@ -1006,7 +1033,7 @@ async def ws_endpoint(ws: WebSocket) -> None:
                     await manager.send(ws, {"type": "error", "message": "You must join first."})
                     continue
                 if mark != Mark.O:
-                    await manager.send(ws, {"type": "error", "message": "Only O can set mode."})
+                    await manager.send(ws, {"type": "error", "message": "Only blue can set mode."})
                     continue
 
                 mode = normalize_mode(msg.get("mode"))
@@ -1020,23 +1047,29 @@ async def ws_endpoint(ws: WebSocket) -> None:
                     )
                     continue
 
+                try:
+                    requested_engine = normalize_engine(msg.get("bot_engine", manager.bot_engine))
+                except ValueError as exc:
+                    await ws.send_text(json.dumps({"type": "error", "message": str(exc)}))
+                    continue
                 manager.mode = mode
+                manager.bot_engine = requested_engine
                 if mode in (MODE_HUMAN_VS_BOT, MODE_DEMO):
                     manager.bot_seed = parse_bot_seed(msg.get("bot_seed"), manager.bot_seed)
                     manager.bot_turn_nonce += 1
-                    manager.bot_session = HumanVsAgentSession(seed=manager.bot_seed)
+                    manager.bot_session = create_bot_session(seed=manager.bot_seed, engine=manager.bot_engine)
                     manager.bot_pending_decision = None
                 else:
                     manager.cancel_bot_move_task()
                     manager.bot_pending_decision = None
                 await manager.broadcast({"type": "mode", "mode": mode})
+                if mode == MODE_REMOTE and hosting.enabled:
+                    await manager.send(ws, {"type": "invitation", "url": hosting.invitation})
                 if mode == MODE_LOCAL:
                     manager.local_next_mark = Mark.O
                     if Mark.O in manager.players:
                         manager.local_player_names[Mark.O] = manager.players[Mark.O].name
-                    manager.local_player_names[Mark.X] = parse_player_name(
-                        msg.get("x_name"), manager.local_player_names.get(Mark.X, "Player X")
-                    )
+                    manager.local_player_names[Mark.X] = "Red"
                 await broadcast_state()
                 await broadcast_lobby()
                 if mode == MODE_HUMAN_VS_BOT:
@@ -1060,7 +1093,7 @@ async def ws_endpoint(ws: WebSocket) -> None:
 
                 if manager.mode == MODE_LOCAL:
                     if mark != Mark.O:
-                        await manager.send(ws, {"type": "error", "message": "Only Player 1 can move in local mode."})
+                        await manager.send(ws, {"type": "error", "message": "Only the shared screen can make local moves."})
                         continue
                     moving_mark = manager.local_next_mark
                     try:
@@ -1093,7 +1126,7 @@ async def ws_endpoint(ws: WebSocket) -> None:
 
                 if manager.mode == MODE_HUMAN_VS_BOT:
                     if mark != Mark.O:
-                        await manager.send(ws, {"type": "error", "message": "Only Player 1 can move in Play Against Computer mode."})
+                        await manager.send(ws, {"type": "error", "message": "Only blue can move in Play Against Computer mode."})
                         continue
 
                     try:
@@ -1197,7 +1230,8 @@ async def ws_endpoint(ws: WebSocket) -> None:
                 manager.bot_turn_nonce += 1
             await broadcast_state()
             await broadcast_lobby()
-            manager.reset_on_next_join = not preserve_demo_state
+            preserve_hosted_remote = hosting.enabled and manager.mode == MODE_REMOTE
+            manager.reset_on_next_join = not (preserve_demo_state or preserve_hosted_remote)
 
         if not manager.players:
             if manager.mode != MODE_DEMO:

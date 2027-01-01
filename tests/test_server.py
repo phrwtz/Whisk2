@@ -219,7 +219,7 @@ def test_set_mode_requires_join_and_only_o_can_set_mode():
         err = _recv_type(ws, "error")
         assert err["message"] == "You must join first."
 
-    # Only O can set mode.
+    # Only blue can set mode.
     with client.websocket_connect("/ws") as ws_o, client.websocket_connect("/ws") as ws_x:
         ws_o.send_json({"type": "join", "name": "OPlayer", "mode": "remote"})
         _recv_type(ws_o, "joined")
@@ -229,7 +229,7 @@ def test_set_mode_requires_join_and_only_o_can_set_mode():
 
         ws_x.send_json({"type": "set_mode", "mode": "local"})
         err = _recv_type(ws_x, "error")
-        assert err["message"] == "Only O can set mode."
+        assert err["message"] == "Only blue can set mode."
 
     manager.reset()
 
@@ -242,8 +242,8 @@ def test_local_mode_single_player_alternates_marks_and_commits_immediately():
         ws_o.send_json({"type": "join", "name": "OPlayer", "mode": "local", "x_name": "XPlayer"})
         _recv_type(ws_o, "joined")
         init_state = _recv_type(ws_o, "state")
-        assert init_state["players"]["O"] == "OPlayer"
-        assert init_state["players"]["X"] == "XPlayer"
+        assert init_state["players"]["O"] == "Blue"
+        assert init_state["players"]["X"] == "Red"
 
         ws_o.send_json({"type": "move", "row": 0, "col": 0})
         first_state = _recv_state_where(
@@ -464,7 +464,7 @@ def test_second_player_cannot_join_when_first_player_selected_local_mode():
 
         ws_x.send_json({"type": "join", "name": "Guest", "mode": "remote"})
         err = _recv_type(ws_x, "error")
-        assert err["message"] == "Host is playing Whisk in local mode so you can't join at this time."
+        assert err["message"] == "Blue is playing Whisk in local mode so you can't join at this time."
 
     manager.reset()
 
@@ -484,7 +484,7 @@ def test_lobby_message_exposes_host_and_mode_before_join():
 
         with client.websocket_connect("/ws") as ws_guest:
             lobby_guest = _recv_type(ws_guest, "lobby")
-            assert lobby_guest["players"]["O"] == "Host"
+            assert lobby_guest["players"]["O"] == "Blue"
             assert lobby_guest["mode"] == "remote"
 
     manager.reset()
@@ -505,7 +505,7 @@ def test_unjoined_client_gets_lobby_update_when_first_player_joins():
 
         # Waiting (not joined) client should be pushed an updated lobby view.
         lobby_update = _recv_type(ws_waiting, "lobby")
-        assert lobby_update["players"]["O"] == "Host"
+        assert lobby_update["players"]["O"] == "Blue"
         assert lobby_update["mode"] == "remote"
 
     manager.reset()
@@ -529,7 +529,7 @@ def test_second_player_can_start_new_local_session_when_first_is_local():
         joined = _recv_type(ws_second, "joined")
         assert joined["mark"] == "O"
         state2 = _recv_type(ws_second, "state")
-        assert state2["players"]["O"] == "Second"
+        assert state2["players"]["O"] == "Blue"
         assert state2["mode"] == "local"
 
         # Original first player is no longer joined in this game session.
@@ -549,7 +549,7 @@ def test_human_vs_bot_mode_single_human_gets_bot_reply_on_each_move():
         assert joined["mark"] == "O"
         init_state = _recv_type(ws_o, "state")
         assert init_state["mode"] == "human_vs_bot"
-        assert init_state["players"]["X"] == "WhiskBot"
+        assert init_state["players"]["X"] == "Red"
 
         ws_o.send_json({"type": "move", "row": 0, "col": 0})
         committed = _recv_state_where(ws_o, lambda s: s["turn"] == 1)
@@ -907,7 +907,7 @@ def test_human_vs_bot_join_evicts_leftover_x_and_lobby_sockets():
         assert joined["mark"] == "O"
         state = _recv_type(ws_new_host, "state")
         assert state["mode"] == "human_vs_bot"
-        assert state["players"]["X"] == "WhiskBot"
+        assert state["players"]["X"] == "Red"
 
         # Guardrail: stale X player and stale lobby sockets are no longer tracked.
         assert Mark.X not in manager.players
@@ -1300,6 +1300,10 @@ def test_human_adapter_live_tactical_overrides_flat_mcts_in_pressure(monkeypatch
         return pi
 
     monkeypatch.setattr("backend.app.agents.human_adapter.MCTS.search", fake_search)
+
+    # Exercise the post-search filter rather than the earlier high-threat
+    # override, which now handles this position before MCTS is called.
+    monkeypatch.setattr(bot, "_must_block_high_immediate_threat_ids", lambda *args, **kwargs: [])
 
     decision = bot.choose_decision(state, Mark.X)
 

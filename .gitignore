@@ -19,3 +19,6 @@ node_modules/
 /artifacts/checkpoints/
 /artifacts/reports/
 /artifacts/smoke_transitions.jsonl
+
+# Built Pages download and launcher files
+/_site/

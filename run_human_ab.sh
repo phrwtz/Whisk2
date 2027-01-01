@@ -36,7 +36,7 @@ for entry in "${CHECKPOINTS[@]}"; do
 
   echo "========================================"
   echo "Testing $label -> $ckpt"
-  echo "Open: http://localhost:$PORT"
+  echo "Open: http://localhost:$PORT/?bot_engine=legacy"
   echo "Mode: Play Against Computer"
   echo "Play $GAMES games, then press Ctrl+C here."
 

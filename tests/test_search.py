@@ -1,0 +1,114 @@
+from collections import deque
+from copy import deepcopy
+import random
+import time
+
+import pytest
+
+from backend.app.agents.env import WhiskEnv
+from backend.app.agents.search import Position, SearchEngine, placed, rank_moves, solve_matrix
+from backend.app.agents.search_adapter import create_bot_session, SearchSession
+from backend.app.agents.human_adapter import HumanVsAgentSession
+from backend.app.game import GameState, Mark, Piece, score_for_move
+
+
+def state_with(ours=(), theirs=(), score=0, opp_score=0):
+    state = GameState()
+    for mark, actions in ((Mark.O, ours), (Mark.X, theirs)):
+        state.pieces[mark] = deque(Piece(mark, a//8, a%8, i) for i,a in enumerate(actions))
+    state.scores = {Mark.O: score, Mark.X: opp_score}
+    return state
+
+
+def test_fast_simulator_matches_authoritative_rules():
+    rng = random.Random(612)
+    env = WhiskEnv()
+    for i in range(500):
+        if env.is_terminal():
+            env.reset()
+        a,b = rng.sample(env.legal_actions(Mark.O),2)
+        pos = Position.from_state(env.state,Mark.O).joint(a[0]*8+a[1],b[0]*8+b[1])
+        env.step_joint(a,b)
+        assert pos == Position.from_state(env.state,Mark.O)
+        assert Position.from_state(env.state,Mark.X).score == pos.opp_score
+
+
+def test_fast_scoring_matches_dense_scoring_positions():
+    rng = random.Random(31)
+    for _ in range(2000):
+        q = tuple(rng.sample(range(24),rng.randrange(6)))
+        a = rng.choice([a for a in range(24) if a not in q])
+        new_q, gain = placed(q,a)
+        occ = {divmod(x,8):Mark.O for x in new_q}
+        assert gain == score_for_move(occ,Mark.O,divmod(a,8))
+
+
+def test_oldest_square_cannot_be_reused_until_following_turn():
+    state = state_with((0,1,2,3,4))
+    pos = Position.from_state(state,Mark.O)
+    assert 0 not in pos.legal()
+    next_pos = pos.joint(5,63)
+    assert next_pos.ours == (1,2,3,4,5)
+    assert next_pos.score == 9
+    assert 0 in next_pos.legal()
+    with pytest.raises(ValueError):
+        pos.joint(0,63)
+
+
+def test_matrix_solver_handles_mixed_and_dominant_strategies():
+    p,v = solve_matrix([[1,-1],[-1,1]],iterations=2000)
+    assert p == pytest.approx([.5,.5],abs=.02)
+    assert v == pytest.approx(0,abs=.02)
+    p,v = solve_matrix([[4,3],[1,2]],iterations=2000)
+    assert p[0] > .99
+    assert v > 2.99
+
+
+def test_terminal_win_dominates_position_and_score_margin():
+    assert Position((0,),(),50,49).terminal_value() == 10000
+    assert Position((),(),49,50).terminal_value() == -10000
+    assert Position((),(),50,50).terminal_value() == 0
+
+
+def test_search_takes_uncontested_win_and_preserves_input():
+    state = state_with((0,1,2), (56,58), score=46)
+    before = deepcopy(state)
+    engine = SearchEngine(time_limit=1,max_depth=1,seed=1)
+    move,_ = engine.choose(state,Mark.O)
+    assert move == (0,3)
+    assert state == before
+    assert engine.last_stats['depth'] == 1
+
+
+def test_beam_always_retains_scoring_and_block_squares():
+    pos = Position((0,1,2),(56,57,58),0,0)
+    ranked,critical = rank_moves(pos)
+    assert {3,59} <= critical
+    engine = SearchEngine()
+    engine.deadline = time.perf_counter()+5
+    candidates = engine.candidates(pos,True,2)
+    assert critical <= set(candidates)
+
+
+def test_timeout_returns_legal_move_with_reserved_square_excluded():
+    state = state_with((0,1,2),(56,57))
+    state.pending[Mark.X] = (0,3)
+    engine = SearchEngine(time_limit=.001)
+    move,_ = engine.choose(state,Mark.O)
+    assert move in WhiskEnvLegal(state,Mark.O)
+    assert engine.last_stats['depth'] == 0
+    assert engine.last_stats['elapsed_sec'] < .25
+
+
+def WhiskEnvLegal(state,mark):
+    env=WhiskEnv()
+    env.state=state
+    return env.legal_actions(mark)
+
+
+def test_selection_keeps_original_player_available(monkeypatch):
+    monkeypatch.setenv('WHISK_BOT_CHECKPOINT','/missing-checkpoint')
+    assert type(create_bot_session(engine='legacy')) is HumanVsAgentSession
+    assert isinstance(create_bot_session(engine='search'),SearchSession)
+    with pytest.raises(ValueError):
+        create_bot_session(engine='unknown')

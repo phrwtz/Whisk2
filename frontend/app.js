@@ -13,17 +13,42 @@ IMPORTANT (new simplified model):
 - We render exactly what arrives in msg.pieces.
 */
 
+const runtime = window.WHISK_RUNTIME || { local: false, remote: false };
+const launchParameters = new URLSearchParams(window.location.search);
+let launchAutoJoined = false;
+for (const key of ['host', 'join']) {
+  if (launchParameters.get(key)) sessionStorage.setItem(`whisk-${key}`, launchParameters.get(key));
+}
+const hostKey = launchParameters.get('host') || sessionStorage.getItem('whisk-host');
+const inviteKey = launchParameters.get('join') || sessionStorage.getItem('whisk-join');
+const invitationCard = document.getElementById('invitationCard');
+const invitationLink = document.getElementById('invitationLink');
+const invitationStatus = document.getElementById('invitationStatus');
+const launcherHelp = document.getElementById('launcherHelp');
+if (launcherHelp) launcherHelp.classList.toggle('hidden', !!runtime.local);
+
+function showInvitation(url) {
+  if (!invitationCard || !url) return;
+  invitationLink.value = url;
+  invitationCard.classList.remove('hidden');
+}
+
+function launchOnThisComputer(mode) {
+  const action = mode === 'human_vs_bot'
+    ? (document.getElementById('botEngine').value === 'legacy' ? 'computer-legacy' : 'computer')
+    : mode;
+  if (!['local', 'remote', 'computer', 'computer-legacy', 'demo'].includes(action)) return;
+  if (launcherHelp) launcherHelp.classList.remove('hidden');
+  setStatusMessage('Opening Whisk on this computer. If nothing opens, download Whisk and run Start Whisk.command once, then try again.');
+  window.location.href = `whisk://${action}`;
+}
+
 const statusEl = document.getElementById('status');
 const setupEl = document.getElementById('setup');
 const gameEl = document.getElementById('game');
 
-const nameInput = document.getElementById('nameInput');
-const nameInputX = document.getElementById('nameInputX');
 const joinBtn = document.getElementById('joinBtn');
 const setupActionsEl = document.getElementById('setupActions');
-const nameRow = document.getElementById('nameRow');
-const nameRowX = document.getElementById('nameRowX');
-const nameLabel = document.getElementById('nameLabel');
 const instructionsBtnSetup = document.getElementById('instructionsBtnSetup');
 const instructionsBtnGame = document.getElementById('instructionsBtnGame');
 const instructionsModalEl = document.getElementById('instructionsModal');
@@ -49,6 +74,8 @@ const scoresEl = document.getElementById('scores');
 const scoresCard = document.getElementById('scoresCard');
 const messagesCard = document.getElementById('messagesCard');
 const messagesEl = document.getElementById('messages');
+const activeBotPlayerEl = document.getElementById('activeBotPlayer');
+let activeBotEngine = null;
 const setupNoticeEl = document.getElementById('setupNotice');
 const analysisCard = document.getElementById('analysisCard');
 const analysisPanelEl = document.getElementById('analysisPanel');
@@ -73,6 +100,10 @@ let gameOverMediaUntil = 0;
 let visiblePieceKeys = new Set();
 let moveAnimationQueue = Promise.resolve();
 let suppressOpponentRevealAnimationOnce = false;
+const botEngineParam = new URLSearchParams(window.location.search).get('bot_engine');
+if (botEngineParam === 'legacy' || botEngineParam === 'search') {
+  document.getElementById('botEngine').value = botEngineParam;
+}
 const botSeedParam = new URLSearchParams(window.location.search).get('bot_seed');
 const botSeed = botSeedParam !== null && botSeedParam !== '' ? Number(botSeedParam) : null;
 let botAnalysisHistory = [];
@@ -102,8 +133,8 @@ const LOCAL_INSTRUCTIONS = [
   'Players get points for getting 3, 4, or 5 of their icons in a row: 1 point for 3 in a row, 4 points for 4 in a row, and nine points for 5 in a row.',
   'The game ends when either player gets 50 or more points.',
   "Neither player can get more than 5 icons in a row due to a unique feature of Whisk: when a player places a sixth icon on the board, the oldest icon disappears, leaving just the five most recent ones. As a visual reminder of this, the icons will fade progressively as new ones are placed.",
-  'You are now playing the game in local mode, meaning that both players are on the same computer. Players alternate moves by clicking on empty squares to place their icon. The first player to move will automatically be assigned the O icon, the second player will be X.',
-  'Click on "Join" to start the game.',
+  'You are now playing the game in local mode, meaning that both players are on the same computer. Players alternate moves by clicking on empty squares to place their icon. The first player to move will automatically be assigned blue (O), the second player will be red (X).',
+  'Choose a mode to start. No names are needed.',
 ];
 
 const REMOTE_INSTRUCTIONS = [
@@ -113,15 +144,15 @@ const REMOTE_INSTRUCTIONS = [
   'The game ends when either player gets 50 or more points.',
   "Neither player can get more than 5 icons in a row due to a unique feature of Whisk: when a player places a sixth icon on the board, the oldest icon disappears, leaving just the five most recent ones. As a visual reminder of this, the icons will fade progressively as new ones are placed.",
   "You are now playing the game in remote mode, meaning that the players are on two different computers and cannot see each other's screen. Whisk takes advantage of this fact to eliminate the advantage that the first player often enjoys in a game of this kind and has the players move, in effect, simultaneously. The first player to make a move sees that move as expected but the second player's screen is not updated until they have made a move. If the second player clicks on the same square that the first player chose, that results in an error message and the player can try again.",
-  'Click on "Join" to join the game.',
+  'The host is blue; the invited player is red.',
 ];
 
 const BOT_INSTRUCTIONS = [
   'Whisk is a variant of Tic Tac Toe with an 8 by 8 board and scoring for 3, 4, or 5 in a row.',
-  'You are playing against WhiskBot. You are always O, and the bot is X.',
-  'After you click an empty square, the bot immediately chooses and commits its move.',
+  'You are playing against red (WhiskBot). You are blue, and the bot is red.',
+  'Blue and red choose hidden moves; both moves are revealed together.',
   'The game ends when either side reaches 50 or more points.',
-  'Click on "Join" to start a bot game.',
+  'Choose a computer player, then select Play Against Computer.',
 ];
 
 const instructionCache = {};
@@ -160,19 +191,10 @@ const TIE_VIDEO_URL = '/static/media/Tie!.mp4';
 
 function updateJoinButtonState() {
   if (!joinBtn) return;
-  const activeMode = instructionsMode();
-  const showJoin = !!activeMode && activeMode !== MODE_HUMAN_VS_BOT && activeMode !== MODE_DEMO;
-  joinBtn.classList.toggle('hidden', !showJoin);
-  let hasName = false;
-  if (activeMode === MODE_HUMAN_VS_BOT || activeMode === MODE_DEMO) {
-    hasName = true;
-  } else if (activeMode === MODE_LOCAL) {
-    hasName = !!nameInput?.value.trim() && !!nameInputX?.value.trim();
-  } else {
-    hasName = !!nameInput?.value.trim();
-  }
-  const hasMode = !!activeMode;
-  joinBtn.disabled = !(hasMode && hasName);
+  const mode = instructionsMode();
+  joinBtn.classList.toggle('hidden', !mode || !!myMark);
+  joinBtn.disabled = !mode;
+  joinBtn.textContent = mode === MODE_REMOTE && lobbyHostName ? 'Join as red' : 'Start game';
   updateInstructionsButtonState();
 }
 
@@ -211,9 +233,6 @@ function showGame() {
 }
 
 function wsUrl() {
-  if (typeof window.WHISK_WEBSOCKET_URL === 'string' && window.WHISK_WEBSOCKET_URL.trim()) {
-    return window.WHISK_WEBSOCKET_URL;
-  }
   const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
   return `${proto}://${window.location.host}/ws`;
 }
@@ -273,66 +292,23 @@ function scheduleDemoReconnect() {
 }
 
 function playerName(mark, fallback) {
-  const p = players?.[mark];
-  if (typeof p === 'string' && p.trim()) return p;
-  return fallback;
+  return mark === 'O' ? 'Blue' : mark === 'X' ? 'Red' : fallback;
 }
 
 function setScoresUI() {
   if (!scoresEl) return;
-
-  if (!modeChosen) {
-    scoresEl.textContent = '';
-    return;
-  }
-
-  const oScore = scores?.O ?? 0;
-  const xScore = scores?.X ?? 0;
-
-  if (modeChosen === MODE_DEMO) {
-    scoresEl.textContent = `O: ${oScore}\nX: ${xScore}`;
-    return;
-  }
-
-  if (modeChosen === MODE_LOCAL) {
-    const oName = playerName('O', 'Player O');
-    const xName = playerName('X', 'Player X');
-    scoresEl.textContent = `${oName} (O): ${oScore}\n${xName} (X): ${xScore}`;
-    return;
-  }
-  if (modeChosen === MODE_HUMAN_VS_BOT) {
-    scoresEl.textContent = `Human (O): ${oScore}\nWhiskBot (X): ${xScore}`;
-    return;
-  }
-
-  const oName = playerName('O', 'Player 1');
-  const xName = playerName('X', 'Player 2');
-  scoresEl.textContent = `${oName} (O): ${oScore}\n${xName} (X): ${xScore}`;
+  scoresEl.textContent = modeChosen ? `Blue: ${scores?.O ?? 0}\nRed: ${scores?.X ?? 0}` : '';
 }
 
 function updatePreJoinSetupNotice() {
-  if (myMark) return;
+  if (myMark || !setupNoticeEl) return;
   const mode = instructionsMode();
-  if (!mode || mode === MODE_HUMAN_VS_BOT || mode === MODE_DEMO) {
-    if (setupNoticeEl) setupNoticeEl.textContent = '';
-    return;
-  }
-  if (mode === MODE_LOCAL) {
-    setStatusMessage('Enter names for O and X then click Join.');
-    return;
-  }
-  setStatusMessage('Enter your name then click Join.');
+  if (mode === MODE_LOCAL) setStatusMessage('Blue moves first. Each move is shown immediately.');
+  else if (mode === MODE_REMOTE) setStatusMessage(lobbyHostName ? 'Join as red to play blue.' : 'Start a game as blue and invite red.');
 }
 
 function updatePreJoinSetupLayout() {
-  if (myMark) return;
-  const mode = instructionsMode();
   if (setupActionsEl) setupActionsEl.classList.remove('hidden');
-  if (nameLabel) {
-    nameLabel.textContent = mode === MODE_LOCAL ? 'Name for O' : 'Your name';
-  }
-  if (nameRow) nameRow.classList.toggle('hidden', !mode || mode === MODE_HUMAN_VS_BOT || mode === MODE_DEMO);
-  if (nameRowX) nameRowX.classList.toggle('hidden', !mode || mode !== MODE_LOCAL);
 }
 
 function setStatusMessage(text) {
@@ -386,6 +362,15 @@ function closeInstructionsModal() {
 }
 
 function updateModePanels() {
+  if (activeBotPlayerEl) {
+    const computerMode = modeChosen === MODE_HUMAN_VS_BOT || modeChosen === MODE_DEMO;
+    activeBotPlayerEl.classList.toggle('hidden', !computerMode);
+    activeBotPlayerEl.textContent = activeBotEngine === 'search'
+      ? 'WhiskBot: Search player (no training)'
+      : activeBotEngine === 'legacy'
+        ? 'WhiskBot: Original trained player'
+        : 'WhiskBot: player version not reported';
+  }
   const hideScores = !modeChosen;
   if (scoresCard) scoresCard.classList.toggle('hidden', hideScores);
   if (messagesCard) messagesCard.classList.remove('hidden');
@@ -413,7 +398,7 @@ function computeTurnMessage() {
   if (isGameOver) return 'Game over. Start a new game to play again.';
   if (modeChosen === MODE_DEMO) {
     const next = localNextMark === 'X' ? 'X' : 'O';
-    return `O wins: ${demoWins.O} | X wins: ${demoWins.X} | ${next} to move`;
+    return `Blue wins: ${demoWins.O} | Red wins: ${demoWins.X} | ${next} to move`;
   }
   if (modeChosen === MODE_LOCAL) {
     const turnName = localNextMark === 'O'
@@ -425,15 +410,15 @@ function computeTurnMessage() {
     const humanMoved = !!pendingFlags.O;
     const botMoved = !!pendingFlags.X;
     if (!humanMoved && !botMoved) {
-      return "You haven't moved and neither has WhiskBot.";
+      return "Blue and red have not moved yet.";
     }
     if (humanMoved && !botMoved) {
-      return "You've made your move but WhiskBot can't see where you moved. Waiting for WhiskBot's move.";
+      return "Blue has moved. The move is hidden from red until red moves.";
     }
     if (!humanMoved && botMoved) {
-      return "WhiskBot has moved. It's your turn.";
+      return "Red has moved. Blue, it is your turn.";
     }
-    return "You haven't moved and neither has WhiskBot.";
+    return "Blue and red have not moved yet.";
   }
 
   const oName = playerName('O', 'first player');
@@ -446,9 +431,9 @@ function computeTurnMessage() {
   if (!oppPresent) {
     const youMoved = (myMark === 'O') ? !!pendingFlags.O : !!pendingFlags.X;
     if (youMoved) {
-      return "Waiting for second player's move.";
+      return "Waiting for red's move.";
     }
-    return `Welcome ${youName}! We're waiting for the second player to join the game.`;
+    return `Welcome ${youName}! Waiting for red to join.`;
   }
 
   const youMoved = (myMark === 'O') ? !!pendingFlags.O : !!pendingFlags.X;
@@ -458,7 +443,7 @@ function computeTurnMessage() {
     return `It's your move ${youName}, ${oppName} hasn't moved yet.`;
   }
   if (!youMoved && oppMoved) {
-    return `It's your move ${youName}, ${oppName} has made his move.`;
+    return `It's your move ${youName}, ${oppName} has moved.`;
   }
   if (youMoved && !oppMoved) {
     return `Waiting for ${oppName}'s move.`;
@@ -528,31 +513,10 @@ function rowLengthFromScore(addedScore) {
 }
 
 function scoreFlashActor(mark) {
-  if (modeChosen === MODE_HUMAN_VS_BOT) {
-    return mark === 'O' ? 'Human' : 'WhiskBot';
-  }
-  if (modeChosen === MODE_LOCAL) return mark;
-  return mark === myMark ? 'You' : playerName(mark, mark === 'O' ? 'Player 1' : 'Player 2');
+  return playerName(mark, 'Player');
 }
 
 function scoreFlashLine(mark, addedScore) {
-  if (modeChosen === MODE_HUMAN_VS_BOT) {
-    if (mark === 'O') {
-      if (addedScore === 2) {
-        return 'You got 3 in a row twice! You earned 2 points!';
-      }
-      const rowLen = rowLengthFromScore(addedScore);
-      const pointWord = addedScore === 1 ? 'point' : 'points';
-      return `You got ${rowLen} in a row! You earned ${addedScore} ${pointWord}!`;
-    }
-    if (addedScore === 2) {
-      return 'WhiskBot got 3 in a row twice! WhiskBot scores 2 points!';
-    }
-    const rowLen = rowLengthFromScore(addedScore);
-    const pointWord = addedScore === 1 ? 'point' : 'points';
-    return `WhiskBot got ${rowLen} in a row! WhiskBot scores ${addedScore} ${pointWord}!`;
-  }
-
   const actor = scoreFlashActor(mark);
   const getVerb = actor === 'You' ? 'get' : 'gets';
   const scoreVerb = actor === 'You' ? 'score' : 'scores';
@@ -771,6 +735,7 @@ function animateMoveDrop(mark, row, col) {
 }
 
 function queueMoveAnimations(pieces, options = {}) {
+  if (modeChosen === MODE_LOCAL) return; // Shared-screen moves appear immediately.
   if (!pieces || pieces.length === 0) return;
   const simultaneous = !!options.simultaneous;
   if (simultaneous) {
@@ -854,7 +819,7 @@ function render() {
   }
 
   // If not joined or game is over, disable all interactions.
-  if (!myMark || isGameOver) {
+  if (!myMark || isGameOver || (modeChosen === MODE_REMOTE && (!players?.O || !players?.X))) {
     cells.forEach((c) => (c.disabled = true));
   }
 }
@@ -870,6 +835,10 @@ function onCellClick(r, c) {
 }
 
 function setMode(mode) {
+  if (!runtime.local || (mode === MODE_REMOTE && !runtime.remote)) {
+    launchOnThisComputer(mode);
+    return;
+  }
   // Pre-join mode selection is required before enabling Join.
   if (!myMark) {
     if (mode === MODE_DEMO) {
@@ -885,18 +854,18 @@ function setMode(mode) {
     if (remoteBtn) remoteBtn.classList.toggle('mode-btn-selected', mode === MODE_REMOTE);
     if (humanVsBotBtn) humanVsBotBtn.classList.toggle('mode-btn-selected', mode === MODE_HUMAN_VS_BOT);
     if (demoBtn) demoBtn.classList.toggle('mode-btn-selected', mode === MODE_DEMO);
-    if (mode === MODE_HUMAN_VS_BOT || mode === MODE_DEMO) {
+    if ([MODE_LOCAL, MODE_REMOTE, MODE_HUMAN_VS_BOT, MODE_DEMO].includes(mode)) {
       join(mode);
     }
     return;
   }
 
   if (myMark !== 'O') {
-    setStatusMessage('Only Player 1 (O) can choose the mode.');
+    setStatusMessage('Only blue can choose the mode.');
     return;
   }
 
-  const payload = { type: 'set_mode', mode };
+  const payload = { type: 'set_mode', mode, bot_engine: document.getElementById('botEngine').value };
   if (mode === MODE_HUMAN_VS_BOT && Number.isFinite(botSeed)) {
     payload.bot_seed = Math.trunc(botSeed);
   }
@@ -906,12 +875,13 @@ function setMode(mode) {
 
 function join(mode = null) {
   const normalizedMode = mode === 'bot' ? MODE_HUMAN_VS_BOT : mode;
-  const fallbackName = normalizedMode === MODE_HUMAN_VS_BOT ? 'Human' : (normalizedMode === MODE_DEMO ? 'Demo Viewer' : 'Player O');
-  const name = (nameInput.value || '').trim() || fallbackName;
-  const payload = { type: 'join', name, mode: normalizedMode };
-  if (normalizedMode === MODE_LOCAL) {
-    payload.x_name = (nameInputX?.value || '').trim() || 'Player X';
+  if (!runtime.local) {
+    launchOnThisComputer(normalizedMode);
+    return;
   }
+  const payload = { type: 'join', mode: normalizedMode, bot_engine: document.getElementById('botEngine').value };
+  if (hostKey) payload.host_key = hostKey;
+  if (inviteKey) payload.invite_key = inviteKey;
   if (normalizedMode === MODE_HUMAN_VS_BOT && Number.isFinite(botSeed)) {
     payload.bot_seed = Math.trunc(botSeed);
   }
@@ -929,9 +899,9 @@ function updatePreJoinUiFromLobby() {
     updatePreJoinSetupLayout();
     updateJoinButtonState();
     if (lobbyMode === MODE_LOCAL) {
-      setStatusMessage(`${lobbyHostName} is playing Whisk in local mode so you can't join at this time. But you are welcome to play in local mode. Enter names for O and X, then click "Join".`);
+      setStatusMessage(`${lobbyHostName} is playing Whisk in local mode so you can't join at this time. But you are welcome to play in local mode. Blue moves first on the shared screen.`);
     } else if (lobbyMode === MODE_HUMAN_VS_BOT) {
-      setStatusMessage(`${lobbyHostName} is playing against WhiskBot right now.`);
+      setStatusMessage(`${lobbyHostName} is playing against red (the computer) right now.`);
     } else if (lobbyMode === MODE_DEMO) {
       setStatusMessage(`${lobbyHostName} is running Demo mode right now.`);
     } else if (lobbyMode === MODE_REMOTE) {
@@ -998,6 +968,10 @@ function handleMessage(msg) {
   switch (msg.type) {
     case 'joined': {
       myMark = msg.mark;
+      if (msg.invitation) showInvitation(msg.invitation);
+      if (launchParameters.has('host') || launchParameters.has('join')) {
+        window.history.replaceState(null, '', window.location.pathname);
+      }
       if (setupNoticeEl) setupNoticeEl.textContent = '';
 
       opponentJoinAnnounced = false;
@@ -1013,9 +987,19 @@ function handleMessage(msg) {
       lobbyHostName = msg.players?.O || null;
       if (!myMark) {
         updatePreJoinUiFromLobby();
+        const autoMode = inviteKey ? MODE_REMOTE : (launchParameters.get('mode') || (hostKey && lobbyMode === MODE_REMOTE ? MODE_REMOTE : null));
+        if (!launchAutoJoined && [MODE_LOCAL, MODE_REMOTE, MODE_HUMAN_VS_BOT, MODE_DEMO].includes(autoMode)) {
+          launchAutoJoined = true;
+          selectedJoinMode = autoMode;
+          join(autoMode);
+        }
       }
       break;
     }
+
+    case 'invitation':
+      showInvitation(msg.url);
+      break;
 
     case 'need_mode':
       setStatusMessage('Choose Local, Remote, Play Against Computer, or Demo before joining.');
@@ -1166,11 +1150,11 @@ function handleMessage(msg) {
       // Show a big red banner + embedded MP4 in the Messages card.
       if (msg.message && msg.message.toLowerCase().includes('tie')) {
         showGameOverMedia('tie', "It's a tie!");
-      } else if (msg.message && msg.message.includes('O wins')) {
-        const winner = modeChosen === MODE_HUMAN_VS_BOT ? 'Human' : playerName('O', 'Player 1');
+      } else if (msg.message && (msg.winner === 'O' || msg.message.includes('Blue wins'))) {
+        const winner = modeChosen === MODE_HUMAN_VS_BOT ? 'Blue' : playerName('O', 'Player 1');
         showGameOverMedia('win', `${winner} wins!`);
-      } else if (msg.message && msg.message.includes('X wins')) {
-        const winner = modeChosen === MODE_HUMAN_VS_BOT ? 'WhiskBot' : playerName('X', 'Player 2');
+      } else if (msg.message && (msg.winner === 'X' || msg.message.includes('Red wins'))) {
+        const winner = modeChosen === MODE_HUMAN_VS_BOT ? 'Red' : playerName('X', 'Player 2');
         showGameOverMedia('win', `${winner} wins!`);
       } else {
         setStatusMessage(msg.message || 'Game over!');
@@ -1179,6 +1163,7 @@ function handleMessage(msg) {
       break;
 
     case 'state': {
+      activeBotEngine = msg.bot_engine || null;
       const prevScores = { ...scores };
 
       if (msg.players) {
@@ -1303,8 +1288,6 @@ joinBtn.addEventListener('click', () => {
   if (joinBtn.disabled || !(selectedJoinMode || lobbyMode)) return;
   join(selectedJoinMode || lobbyMode);
 });
-nameInput.addEventListener('input', updateJoinButtonState);
-if (nameInputX) nameInputX.addEventListener('input', updateJoinButtonState);
 localBtn.addEventListener('click', () => setMode(MODE_LOCAL));
 remoteBtn.addEventListener('click', () => setMode(MODE_REMOTE));
 if (humanVsBotBtn) humanVsBotBtn.addEventListener('click', () => setMode(MODE_HUMAN_VS_BOT));
@@ -1340,4 +1323,15 @@ updatePreJoinSetupNotice();
 updateJoinButtonState();
 updateInstructionsButtonState();
 renderBotAnalysisPanel();
-connect();
+const copyInvitationBtn = document.getElementById('copyInvitationBtn');
+if (copyInvitationBtn) copyInvitationBtn.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(invitationLink.value);
+    invitationStatus.textContent = 'Link copied. Send it to red.';
+  } catch (_) {
+    invitationLink.select();
+    invitationStatus.textContent = 'Select and copy the invitation link, then send it to red.';
+  }
+});
+if (runtime.local) connect();
+else statusEl.textContent = 'Choose a mode to start Whisk on your computer.';

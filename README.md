@@ -1,6 +1,6 @@
 # Whisk (8x8 simultaneous tic‑tac‑toe variant)
 
-This is a 2‑player web board game inspired by tic‑tac‑toe, with:
+Whisk runs on your own computer, including the computer opponent. It is a web board game inspired by tic‑tac‑toe, with:
 
 - **8×8 board**
 - **Simultaneous turns** (each player’s move is hidden until both have moved)
@@ -42,39 +42,53 @@ whisk2/
 
 ---
 
-## Run locally
+## Play from GitHub Pages or a local copy
 
-### 1) Clone and create a virtual environment
+The GitHub Pages site distributes Whisk and opens games on the initiating computer. GitHub Pages is static hosting: a browser cannot start a Python process without an installed local launcher. On the host Mac, download **Whisk.zip** from the Pages site, unzip it, and open **Start Whisk.command** once. Python 3.10–3.12 must be available. The first launch installs dependencies and registers **Whisk Launcher** in `~/Applications`, enabling the `whisk://` mode buttons. Keep the downloaded Whisk folder in place, since the launcher points to it.
 
-```bash
-git clone https://github.com/phrwtz/Whisk2.git
-cd Whisk2
-python -m venv .venv
-source .venv/bin/activate   # macOS/Linux
-# .venv\\Scripts\\activate  # Windows PowerShell
+After that one-time setup, choose a mode on the Pages site or the locally opened game:
+
+- **Local (one computer)** opens a shared board. Blue (O) moves first; red (X) moves next. Each move is committed and shown immediately. There is no simultaneous reveal or move animation in this mode.
+- **Remote (two computers)** starts a server on blue’s computer and creates a temporary public HTTPS invitation through an HTTPS relay. Blue’s host window shows **Invite red** with a copyable link. Send that link to the second player, who opens it in any browser and joins automatically as red. The second player does not install Python or Whisk.
+- **Play Against Computer** computes both the Search player and the original player locally. Blue is the human; red is the computer. The additional half-second bot pause remains in place.
+- **Demo** runs computer play locally.
+
+No player names are requested; scores and messages use Blue and Red. Remote moves remain private until both players move. The board and scores live in the Python process on blue’s computer, not on GitHub Pages or a hosted game backend. Nothing is persisted when that process stops.
+
+Remote internet play uses **localhost.run** as an HTTPS transport relay, through the system OpenSSH client already included on macOS. It needs an internet connection but no relay account or router port forwarding. Whisk pins the relay’s published SSH host key and does not use your private SSH keys or SSH agent. The local server stays bound to loopback; only its game port is forwarded. Stop the host Terminal with Control-C to stop both the game and relay. Keep the host awake while playing. Free relay addresses are temporary and can rotate or expire; start Remote again if an invitation stops working. See the [relay documentation](https://localhost.run/docs) and [host-key verification](https://localhost.run/docs/security).
+
+The host window uses a private host key; invitations contain a separate red-player key. Red cannot take blue’s seat or change the game mode. Treat the invitation like a private game link. Opening it through HTTPS also carries the live game connection through WSS.
+
+## Terminal launch
+
+After dependencies are installed, run from the repository root:
+
+```sh
+# Local game and mode picker (loopback only)
+.venv/bin/python -B scripts/run_local.py
+
+# Internet game: starts as blue and provides an HTTPS invitation for red
+.venv/bin/python -B scripts/run_local.py --mode remote
+
+# Shared-screen game: blue starts, then red, with immediate moves
+.venv/bin/python -B scripts/run_local.py --mode local
 ```
 
-### 2) Install backend dependencies
+For LAN-only invitations without the HTTPS relay, use `--mode remote --lan`. Both computers must then be able to reach the host’s local-network address; `--advertise-host` can select the correct LAN address on a computer with multiple interfaces. The regular and internet modes bind only to `127.0.0.1`; LAN mode explicitly binds the local network interface.
 
-```bash
-pip install -r backend/requirements.txt
+If port 8000 is occupied, a fresh port is selected and printed rather than silently showing an older server. Keep the Terminal window open. Use its browser window rather than an old hosted bookmark.
+
+## GitHub Pages publishing
+
+`.github/workflows/pages.yml` builds the Pages launcher and its **Whisk.zip** local-host download when changes reach `main`, or when manually dispatched. In GitHub repository Settings → Pages, select **GitHub Actions** as the publishing source. The Pages files use relative asset paths and do not attempt to connect to a nonexistent Pages WebSocket server.
+
+To build and inspect the site locally without publishing:
+
+```sh
+.venv/bin/python -B scripts/build_pages.py --out /tmp/whisk-pages
 ```
 
-### 3) Start the server
-
-From the **backend** folder:
-
-```bash
-cd backend
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
-
-Open your browser:
-
-- Player 1: `http://localhost:8000/`
-- Player 2: open the **same URL** on another computer (or another browser/tab)
-
-Player 1 is **O**, Player 2 is **X**.
+The download contains runtime code, instructions, tests, and the released original-player checkpoint. It excludes Git history, virtual environments, training checkpoints, experiments, and logs. The macOS link handler is generated on the host; it accepts only the four known game modes and does not execute commands supplied in a link. Other operating systems can use the Python terminal commands directly; the native `whisk://` handler is currently macOS-only.
 
 ---
 
@@ -83,6 +97,7 @@ Player 1 is **O**, Player 2 is **X**.
 From the repo root:
 
 ```bash
+python -m pip install -r backend/requirements-dev.txt
 pytest -q
 ```
 
@@ -160,9 +175,16 @@ python scripts/frontend_bot_harness.py --bot-seed 123 --port 8765
 
 This verifies key UI transitions for:
 - **Play Against Computer** (`human_vs_bot`)
-- **Watch Computer Self-Play** (`bot_vs_bot`)
+- **Local**: immediate blue/red moves without names
+- **Demo** (`demo`)
 
-and confirms the **Bot Analysis** panel receives explanation entries.
+It also checks that the active computer player is identified and that no name fields are shown. On macOS, use `--browser-path "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"` to test with an installed Chrome browser.
+
+For a real public HTTPS/WSS connection test (temporarily starts a public relay):
+
+```sh
+.venv/bin/python -B scripts/internet_host_harness.py
+```
 
 ### Release Gate (Milestone 10)
 
@@ -212,36 +234,16 @@ Turn lifecycle is: `reserve -> wait -> commit -> reveal`.
 
 ---
 
+## Computer players
+
+Choose **Search (no training)** or **Original trained player** before clicking **Play Against Computer**. Search starts immediately without a checkpoint; the original player remains available for comparison. See [search player details and benchmarks](SEARCH_PLAYER.md) for settings, methodology, and reproduction commands.
+
 ## Modes
 
-The host can choose:
-- **Local (one computer)**
-- **Remote (two computers)**
-- **Play Against Computer** (human is always O)
-- **Watch Computer Self-Play** (bot-vs-bot spectator mode)
-
----
-
-## Using GitHub Pages (frontend hosting)
-
-GitHub Pages can only host **static** content (HTML/CSS/JS). The **Python backend must run elsewhere**.
-
-### Option A: Use GitHub Pages for the frontend + Render/Fly.io for the backend
-
-1. Deploy the backend to a host (examples: Render, Fly.io, Railway).
-2. In `frontend/app.js`, change the WebSocket URL builder to point at your backend host if you are serving the frontend from pages.
-   - Look for `wsUrl()` and adjust it to use your deployed domain.
-3. Enable GitHub Pages:
-   - GitHub repo → **Settings** → **Pages**
-   - Source: **Deploy from a branch**
-   - Branch: `main` and folder `/frontend`
-
-Now the frontend is served from Pages, and it connects to your hosted backend.
-
-### Option B: Run everything locally (best for classrooms)
-
-If you’re using this as a classroom activity, running the FastAPI server on a laptop and having students join via
-`http://<laptop-ip>:8000/` is usually the simplest approach.
+- **Local (one computer)**: blue and red share a screen; blue moves first and every move is shown immediately.
+- **Play Against Computer**: a human plays O against a locally computed X.
+- **Demo**: watch computer play on this computer.
+- **Remote**: blue hosts the game locally and shares an HTTPS invitation with red.
 
 ---
 
@@ -250,21 +252,7 @@ If you’re using this as a classroom activity, running the FastAPI server on a 
 - `backend/app/game.py` contains the rules and scoring. It is written so you can test it without needing a browser.
 - `backend/app/main.py` is the server that connects players and enforces the “hidden until both moved” rule.
 - `frontend/app.js` draws the board and sends moves to the server.
- - `backend/Dockerfile` lets you run the backend with Docker (the container installs `requirements.txt`, copies the backend, and starts `uvicorn`), which is handy for Render or local Docker testing.
-
----
-
-## Deploying on Render via Docker
-
-1. Push your `main` branch to GitHub so Render can read the repo.
-2. In Render select **New** → **Web Service** → “Deploy with Dockerfile.”
-3. Authorize Render to access `github.com/phrwtz/Whisk2`, choose the `main` branch, and set:
-   - **Dockerfile path:** `backend/Dockerfile`
-   - **Port:** `8000` (Render will inject `$PORT` automatically, and the Dockerfile honors it)
-   - **Instance Type:** `Free` (or any plan you prefer)
-4. Deploy; Render will build the image and expose a `https://your-service.onrender.com` endpoint.
-5. Update `frontend/app.js` so `wsUrl()` points at `wss://your-service.onrender.com/ws` if the frontend runs somewhere else.
-6. Open that URL from two browsers to verify real-time play.
+- `backend/Dockerfile` is optional for local container use. The double-click launcher does not need Docker.
 
 ---
 

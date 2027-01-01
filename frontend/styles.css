@@ -480,3 +480,5 @@ input {
   .board { gap: 4px; padding: 6px; }
   .board-controls { width: 100%; }
 }
+
+#invitationLink { width: 100%; box-sizing: border-box; margin-bottom: 0.75rem; }

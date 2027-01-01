@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Whisk (8x8)</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <title>Whisk</title>
+  <!-- WHISK_RUNTIME -->
+  <link rel="stylesheet" href="./static/styles.css" />
 </head>
 <body>
   <header>
@@ -15,7 +16,12 @@
   </header>
 
   <section id="setup" class="card">
-    <h2>Join game</h2>
+    <h2>Choose a game</h2>
+    <div id="launcherHelp" class="hidden">
+      <p>Games run on the initiating computer. First download Whisk, unzip it, and open <strong>Start Whisk.command</strong> once to enable browser launch links on this Mac.</p>
+      <p><a href="./Whisk.zip">Download Whisk for local hosting</a></p>
+      <p>Then choose a mode below and allow your browser to open Whisk Launcher. Remote creates a public HTTPS invitation so red can join over the internet. The game stays on blue’s computer.</p>
+    </div>
 
     <p id="modeLabel"><strong>Choose Mode:</strong></p>
     <div id="modePicker">
@@ -25,17 +31,13 @@
       <button id="demoBtn" class="ui-btn" type="button">Demo</button>
     </div>
 
+    <label for="botEngine">Computer player</label>
+    <select id="botEngine">
+      <option value="search" selected>Search (no training)</option>
+      <option value="legacy">Original trained player</option>
+    </select>
+
     <div id="setupNotice" class="setup-notice"></div>
-
-    <label id="nameRow" class="hidden">
-      <span id="nameLabel">Your name</span>
-      <input id="nameInput" />
-    </label>
-
-    <label id="nameRowX" class="hidden">
-      Name for X
-      <input id="nameInputX" />
-    </label>
 
     <div id="setupActions" class="setup-actions">
       <button id="instructionsBtnSetup" class="ui-btn hidden" type="button">Instructions</button>
@@ -44,6 +46,13 @@
   </section>
 
   <main class="hidden" id="game">
+    <section id="invitationCard" class="card hidden">
+      <h2>Invite red</h2>
+      <p>You are blue. Send this link to the second player, who will be red. Keep this computer and its game server running.</p>
+      <input id="invitationLink" readonly aria-label="Invitation link for red" />
+      <button id="copyInvitationBtn" class="ui-btn" type="button">Copy link</button>
+      <p id="invitationStatus">Keep the host and its HTTPS relay running. If the temporary link expires, start Remote again for a new invitation.</p>
+    </section>
     <div class="top-row">
       <section class="card" id="scoresCard">
         <h2>Scores</h2>
@@ -52,6 +61,7 @@
 
       <section class="card" id="messagesCard">
         <h2>Messages</h2>
+        <p id="activeBotPlayer" class="hidden" aria-live="polite"></p>
         <div id="messages" class="messages"></div>
       </section>
     </div>
@@ -87,6 +97,6 @@
     </div>
   </section>
 
-  <script src="/static/app.js"></script>
+  <script src="./static/app.js"></script>
 </body>
 </html>
