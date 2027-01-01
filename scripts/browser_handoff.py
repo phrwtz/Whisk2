@@ -33,7 +33,11 @@ def handoff_script(bundle,kind):
                 set tabNumber to 0
                 repeat with candidateTab in tabs of candidateWindow
                     set tabNumber to tabNumber + 1
-                    if (URL of candidateTab) ends with launchMarker then
+                    set candidateURL to ""
+                    try
+                        set candidateURL to (URL of candidateTab) as text
+                    end try
+                    if candidateURL ends with launchMarker then
                         set URL of candidateTab to targetURL
                         {select}
                         set index of candidateWindow to 1
