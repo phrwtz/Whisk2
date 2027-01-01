@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
+import math
 import random
 import time
 
@@ -109,16 +110,16 @@ def side_value(queue, opponent, legal):
     return threats + 1.3 * potential(queue, opponent)
 
 
-def evaluate(pos):
+def evaluate(pos, own_score_weight=1.0):
     terminal = pos.terminal_value()
     if terminal is not None:
         return terminal
     legal = pos.legal()
-    return (pos.score - pos.opp_score + side_value(pos.ours, pos.theirs, legal)
-            - side_value(pos.theirs, pos.ours, legal))
+    return (own_score_weight * (pos.score + side_value(pos.ours, pos.theirs, legal))
+            - pos.opp_score - side_value(pos.theirs, pos.ours, legal))
 
 
-def rank_moves(pos, ours=True):
+def rank_moves(pos, ours=True, own_score_weight=1.0):
     q, o = (pos.ours, pos.theirs) if ours else (pos.theirs, pos.ours)
     total, opp_total = (pos.score, pos.opp_score) if ours else (pos.opp_score, pos.score)
     ranked = []
@@ -130,7 +131,8 @@ def rank_moves(pos, ours=True):
             critical.add(action)
         # Potential after replacement, not the geometry of pieces about to fade.
         center = (3.5 - abs(action // 8 - 3.5)) + (3.5 - abs(action % 8 - 3.5))
-        value = (gain + deny * 0.9 + 1.3 * potential(new_q, o) + 0.008 * center)
+        value = (own_score_weight * (gain + 1.3 * potential(new_q, o))
+                 + deny * 0.9 + 0.008 * center)
         if total + gain >= 50:
             value += 10000
         if opp_total + deny >= 50:
@@ -166,9 +168,12 @@ class SearchTimeout(Exception):
 
 
 class SearchEngine:
-    def __init__(self, time_limit=0.5, max_depth=5, width=4, seed=0):
+    def __init__(self, time_limit=0.5, max_depth=5, width=4, seed=0, own_score_weight=1.0):
         if time_limit <= 0 or max_depth < 1 or width < 2:
             raise ValueError('Positive time/depth and width >= 2 required')
+        if not math.isfinite(own_score_weight) or own_score_weight <= 0:
+            raise ValueError('Positive finite scoring weight required')
+        self.own_score_weight = own_score_weight
         self.time_limit, self.max_depth, self.width = time_limit, max_depth, width
         self.rng = random.Random(seed)
         self.last_stats = {}
@@ -179,7 +184,7 @@ class SearchEngine:
 
     def candidates(self, pos, ours, width):
         self.check_time()
-        ranked, critical = rank_moves(pos, ours)
+        ranked, critical = rank_moves(pos, ours, self.own_score_weight if ours else 1.0)
         # Tactical squares are never removed by the positional beam limit.
         selected = [a for a, _ in ranked if a in critical or a in {v[0] for v in ranked[:width]}]
         return selected
@@ -191,7 +196,7 @@ class SearchEngine:
         if terminal is not None:
             return terminal
         if depth == 0:
-            return evaluate(pos)
+            return evaluate(pos, self.own_score_weight)
         key = (pos, depth)
         if key in self.cache:
             return self.cache[key]
@@ -236,7 +241,7 @@ class SearchEngine:
         # Hidden pending coordinate is never used as an opponent response.
         # It is excluded only because the reservation protocol forbids it.
         reserved = {r * 8 + c for r, c in state.reserved_squares()}
-        ranked, _ = rank_moves(pos)
+        ranked, _ = rank_moves(pos, own_score_weight=self.own_score_weight)
         ranked = [(a, v) for a, v in ranked if a not in reserved]
         if not ranked:
             raise ValueError('No legal move')

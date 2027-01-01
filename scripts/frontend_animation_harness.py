@@ -78,6 +78,11 @@ def run_harness(url,browser_path):
             assert page.locator('.move-hand-layer').count()==0
             assert not errors,errors
             print('PASS: reduced-motion mode shows marks immediately without a hand',flush=True)
+            page.evaluate("demoWins = {O:0,X:0}; handleMessage({type:'game_over',winner:'TIE',message:'Game over. It is a tie!'})")
+            assert page.evaluate('demoWins.O === 0 && demoWins.X === 0')
+            assert "It's a tie!" in page.locator('#messages').inner_text()
+            page.evaluate("handleMessage({type:'game_options',host:true})")
+            print('PASS: a tied Demo shows a tie without awarding either player a win',flush=True)
         finally:
             browser.close()
 

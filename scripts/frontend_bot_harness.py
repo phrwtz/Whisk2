@@ -75,6 +75,8 @@ def run_harness(base_url,bot_seed,browser_path=None):
             print('PASS: Computer returns to options and cancels outstanding move animations',flush=True)
             page.click('#demoBtn')
             page.wait_for_function('serverPieces.some(p => p.mark === "O") && serverPieces.some(p => p.mark === "X")',timeout=20000)
+            assert 'favours scoring' in page.locator('#activeBotPlayer').inner_text()
+            assert 'balanced' in page.locator('#activeBotPlayer').inner_text()
             page.click('#gameOptionsBtn')
             page.wait_for_function('myMark === null && modeChosen === null')
             page.wait_for_timeout(1200)

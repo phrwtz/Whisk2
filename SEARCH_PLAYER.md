@@ -24,7 +24,9 @@ Iterative deepening retains the last fully completed root matrix. An unfinished 
 
 A larger depth limit does not guarantee a deeper completed search within the time budget. The `search_depth_N` explanation source reports the deepest completed iteration. The budget is cooperative: one primitive evaluation can slightly overrun it. Candidate restriction, approximate mixed strategies, collision retries, and horizon evaluation make this practical selective search rather than an optimal-play solver.
 
-The human/computer game retains its extra half-second pause before red submits a move. Demo retains its visible pacing and alternating display; every normal move is selected by Search.
+The human/computer game retains its extra half-second pause before red submits a move. Demo uses independent sessions: O weights its own points and scoring prospects at 1.1; X uses the existing balanced weight of 1.0. The ordinary computer opponent also stays at 1.0. Winning, losing, and tying retain their original terminal values, and tactical winning/blocking squares are retained for both profiles.
+
+Demo searches receive the last jointly committed board and scores, with current pending moves removed. The viewer sees O’s preview before X chooses, but X’s search cannot see it. A rejected contested square permits a legal retry on the unchanged position. Both choices then commit and score together under the Remote rules; the first visible move alone cannot end the game. Refreshing the viewer preserves an unfinished pair of moves. The one-second minimum pacing and hand animations remain in place.
 
 ## Validation
 

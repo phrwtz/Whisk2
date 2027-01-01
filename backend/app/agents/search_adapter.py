@@ -39,12 +39,12 @@ def _env_float(name,default,minimum,maximum):
 
 class SearchSession:
     """Choose moves without a trained model, checkpoint, or learning library."""
-    def __init__(self,seed=0,time_limit=None):
+    def __init__(self,seed=0,time_limit=None,own_score_weight=1.0):
         self.rng=random.Random(seed)
         self.engine=SearchEngine(
             time_limit=_env_float('WHISK_SEARCH_TIME_SEC',1.0,.02,10.0) if time_limit is None else time_limit,
             max_depth=_env_int('WHISK_SEARCH_DEPTH',5,1,8),
-            width=_env_int('WHISK_SEARCH_WIDTH',4,2,12),seed=seed)
+            width=_env_int('WHISK_SEARCH_WIDTH',4,2,12),seed=seed,own_score_weight=own_score_weight)
 
     def choose_action(self,state,bot_mark):
         decision=self.choose_decision(state,bot_mark)
@@ -64,7 +64,7 @@ class SearchSession:
         if position.terminal_value() is not None:
             raise ValueError('The game is over')
         reserved={r*8+c for r,c in state.reserved_squares()}
-        ranked,_=rank_moves(position)
+        ranked,_=rank_moves(position,own_score_weight=self.engine.own_score_weight)
         ranked=[(a,value) for a,value in ranked if a not in reserved]
         if not ranked:
             raise RuntimeError('No legal move')
@@ -74,5 +74,5 @@ class SearchSession:
         ])
 
 
-def create_bot_session(seed=0):
-    return SearchSession(seed=seed)
+def create_bot_session(seed=0,own_score_weight=1.0):
+    return SearchSession(seed=seed,own_score_weight=own_score_weight)

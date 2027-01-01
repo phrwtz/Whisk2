@@ -661,8 +661,8 @@ def test_demo_mode_autoplays_and_rejects_manual_moves(monkeypatch):
         err = _recv_type(ws_o, "error", max_messages=40)
         assert err["message"] == "Demo mode is autoplay only."
 
-        auto_state = _recv_state_where(ws_o, lambda s: s["mode"] == "demo" and s["turn"] >= 1)
-        assert auto_state["pending"] == {"O": False, "X": False}
+        auto_state = _recv_state_where(ws_o, lambda s: s["mode"] == "demo" and s["local_next_mark"] == "X")
+        assert auto_state["pending"] == {"O": True, "X": False}
         assert auto_state["local_next_mark"] in ("O", "X")
         assert len(auto_state["pieces"]) >= 1
 
@@ -729,8 +729,8 @@ def test_demo_uses_search_for_both_colors_from_the_first_move(monkeypatch):
             started=time.monotonic()
             ws.send_json({"type":"join","mode":"demo"})
             _recv_type(ws,"joined")
-            _recv_state_where(ws,lambda m:m["turn"]>=2,max_messages=30)
-            assert calls[:2]==[(0,Mark.O),(1,Mark.X)]
+            _recv_state_where(ws,lambda m:m["turn"]>=1,max_messages=30)
+            assert calls[:2]==[(0,Mark.O),(0,Mark.X)]
             assert times[0]-started >= 1.0
             assert times[1]-times[0] >= 1.0
     finally:
@@ -785,9 +785,10 @@ def test_demo_mode_move_log_cleared_on_game_over(monkeypatch):
         _recv_type(ws_o, "joined")
         _recv_type(ws_o, "state")
 
-        deadline = time.time() + 2.0
-        while time.time() < deadline and not manager.game_over:
-            time.sleep(0.01)
+        preview = _recv_state_where(ws_o, lambda state: state['local_next_mark']=='X')
+        assert preview['game_over'] is False
+        assert manager.game_over is False and manager.state.scores[Mark.O]==49
+        _recv_type(ws_o, 'game_over', max_messages=40)
 
         assert manager.game_over is True
         assert manager.state.scores[Mark.O] >= 50
@@ -883,3 +884,103 @@ def test_bot_mode_seed_is_deterministic_for_same_opening(monkeypatch):
     assert first == second
 
     manager.reset()
+
+
+def test_demo_hides_current_moves_and_scores_in_separate_player_sessions(monkeypatch):
+    from copy import deepcopy
+    manager.reset()
+    snapshots=[]
+    retries=[]
+    def choose(self,state,mark):
+        snapshots.append((self,mark,deepcopy(state)))
+        if state.turn==1 and mark==Mark.X:
+            raise RuntimeError('Search failure exercises the private fallback')
+        # Deliberately contest the first square to verify rejection-only retries.
+        row,col=(0,0) if state.turn==0 else (1,0 if mark==Mark.O else 1)
+        return BotDecision(row,col,'search_test',[])
+    def fallback(self,state,mark):
+        retries.append((mark,deepcopy(state)))
+        assert mark==Mark.X and state.scores=={Mark.O:0,Mark.X:0}
+        if state.turn==0:
+            assert not state.board_occupancy() and state.pending[Mark.O]==(0,0)
+            return BotDecision(0,1,'search_test_retry',[])
+        assert len(state.board_occupancy())==2
+        assert state.pending=={Mark.O:None,Mark.X:None}
+        return BotDecision(1,1,'search_test_fallback',[])
+    monkeypatch.setattr(SearchSession,'choose_decision',choose)
+    monkeypatch.setattr(SearchSession,'fallback_decision',fallback)
+    monkeypatch.setenv('WHISK_DEMO_DELAY_MIN_SEC','1')
+    monkeypatch.setenv('WHISK_DEMO_DELAY_MAX_SEC','1')
+    try:
+        with TestClient(app).websocket_connect('/ws') as ws:
+            ws.send_json({'type':'join','mode':'demo'})
+            _recv_type(ws,'joined')
+            first=_recv_state_where(ws,lambda state:state['local_next_mark']=='X')
+            assert len(first['pieces'])==1 and first['pieces'][0]['mark']=='O'
+            assert manager.state.turn==0 and not manager.state.board_occupancy()
+            _recv_state_where(ws,lambda state:state['turn']==2)
+            assert len(snapshots)==4 and len(retries)==2
+            assert snapshots[0][0].engine.own_score_weight==1.1
+            assert snapshots[1][0].engine.own_score_weight==1.0
+            for a,b in ((snapshots[0],snapshots[1]),(snapshots[2],snapshots[3])):
+                assert a[0] is not b[0]
+                assert a[1]==Mark.O and b[1]==Mark.X
+                assert a[2].pieces==b[2].pieces and a[2].scores==b[2].scores
+                assert a[2].pending==b[2].pending=={Mark.O:None,Mark.X:None}
+                assert a[2].turn==b[2].turn
+            assert snapshots[0][2].board_occupancy()=={}
+            assert len(snapshots[2][2].board_occupancy())==2
+    finally:
+        manager.reset()
+
+
+def test_demo_preserves_hidden_first_choice_when_viewer_reconnects(monkeypatch):
+    manager.reset()
+    seen=[]
+    def choose(self,state,mark):
+        seen.append((mark,state.turn,len(state.board_occupancy())))
+        return BotDecision(0,0 if mark==Mark.O else 1,'search_test',[])
+    monkeypatch.setattr(SearchSession,'choose_decision',choose)
+    monkeypatch.setenv('WHISK_DEMO_DELAY_MIN_SEC','1')
+    monkeypatch.setenv('WHISK_DEMO_DELAY_MAX_SEC','1')
+    try:
+        client=TestClient(app)
+        with client.websocket_connect('/ws') as ws:
+            ws.send_json({'type':'join','mode':'demo'})
+            _recv_type(ws,'joined')
+            _recv_state_where(ws,lambda state:state['local_next_mark']=='X')
+        assert manager.state.pending[Mark.O]==(0,0)
+        with client.websocket_connect('/ws') as ws:
+            ws.send_json({'type':'join','mode':'demo'})
+            _recv_type(ws,'joined')
+            state=_recv_state_where(ws,lambda state:state['turn']==1)
+            assert len(state['pieces'])==2
+            assert seen[:2]==[(Mark.O,0,0),(Mark.X,0,0)]
+    finally:
+        manager.reset()
+
+
+def test_demo_waits_for_both_moves_before_deciding_a_tie(monkeypatch):
+    manager.reset()
+    manager.state.scores={Mark.O:49,Mark.X:49}
+    for mark,row in ((Mark.O,0),(Mark.X,2)):
+        for col in (0,1):
+            manager.state.pieces[mark].append(Piece(mark=mark,row=row,col=col,turn_placed=0))
+    def choose(self,state,mark):
+        assert state.scores=={Mark.O:49,Mark.X:49}
+        assert state.pending=={Mark.O:None,Mark.X:None}
+        return BotDecision(0 if mark==Mark.O else 2,2,'search_test',[])
+    monkeypatch.setattr(SearchSession,'choose_decision',choose)
+    monkeypatch.setenv('WHISK_DEMO_DELAY_MIN_SEC','1')
+    monkeypatch.setenv('WHISK_DEMO_DELAY_MAX_SEC','1')
+    try:
+        with TestClient(app).websocket_connect('/ws') as ws:
+            ws.send_json({'type':'join','mode':'demo'})
+            _recv_type(ws,'joined')
+            preview=_recv_state_where(ws,lambda state:state['local_next_mark']=='X')
+            assert preview['scores']['O']==50 and not preview['game_over']
+            result=_recv_type(ws,'game_over',max_messages=40)
+            assert result['winner']=='TIE'
+            assert manager.state.scores=={Mark.O:50,Mark.X:50}
+    finally:
+        manager.reset()

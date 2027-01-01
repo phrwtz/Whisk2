@@ -416,7 +416,9 @@ function updateModePanels() {
   if (activeBotPlayerEl) {
     const computerMode = modeChosen === MODE_HUMAN_VS_BOT || modeChosen === MODE_DEMO;
     activeBotPlayerEl.classList.toggle('hidden', !computerMode);
-    activeBotPlayerEl.textContent = 'WhiskBot: Search player';
+    activeBotPlayerEl.textContent = modeChosen === MODE_DEMO
+      ? 'Search: O (blue) favours scoring; X (red) is balanced.'
+      : 'WhiskBot: Search player';
   }
   const hideScores = !modeChosen;
   if (scoresCard) scoresCard.classList.toggle('hidden', hideScores);
@@ -1222,10 +1224,11 @@ function handleMessage(msg) {
       isGameOver = true;
       if (modeChosen === MODE_DEMO) {
         clearDemoAutoRestartTimer();
-        const winner = msg?.winner === 'X' ? 'X' : 'O';
+        const winner = msg?.winner;
         if (winner === 'O') demoWins.O += 1;
         if (winner === 'X') demoWins.X += 1;
-        showGameOverMedia('win', `${winner} wins!`, { loop: true });
+        const tied = winner !== 'O' && winner !== 'X';
+        showGameOverMedia(tied ? 'tie' : 'win', tied ? "It's a tie!" : `${winner} wins!`, { loop: true });
         demoAutoRestartTimer = window.setTimeout(() => {
           demoAutoRestartTimer = null;
           if (modeChosen === MODE_DEMO && ws && ws.readyState === WebSocket.OPEN) {

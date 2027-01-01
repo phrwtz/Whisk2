@@ -80,6 +80,7 @@ class GameManager:
         self.state = GameState()
         self.game_over = False
         self.local_next_mark = Mark.O
+        self.demo_sessions = {}
         if self.mode in (MODE_HUMAN_VS_BOT, MODE_DEMO):
             self.bot_seed = advance_bot_seed(self.bot_seed)
             self.bot_session = create_bot_session(seed=self.bot_seed)
@@ -104,6 +105,7 @@ class GameManager:
         self.reset_on_next_join = False
         self.bot_name = "Red"
         self.bot_seed = fresh_bot_seed()
+        self.demo_sessions: Dict[Mark, SearchSession] = {}
         self.bot_session: Optional[SearchSession] = None
         self.bot_pending_decision: Optional[object] = None
         self.bot_move_task: Optional[asyncio.Task] = None
@@ -513,7 +515,7 @@ async def maybe_schedule_demo_move() -> None:
         return
     if Mark.O not in manager.players:
         return
-    if manager.state.pending[Mark.O] is not None or manager.state.pending[Mark.X] is not None:
+    if manager.state.pending[manager.local_next_mark] is not None:
         return
     if manager.bot_move_task is not None and not manager.bot_move_task.done():
         return
@@ -529,14 +531,15 @@ async def maybe_schedule_demo_move() -> None:
     )
 
     moving_mark = manager.local_next_mark
+    if moving_mark not in manager.demo_sessions:
+        seed = (manager.bot_seed + (104729 if moving_mark == Mark.X else 0)) % BOT_SEED_MOD
+        manager.demo_sessions[moving_mark] = create_bot_session(
+            seed=seed, own_score_weight=1.1 if moving_mark == Mark.O else 1.0
+        )
+    session = manager.demo_sessions[moving_mark]
     expected_turn = manager.state.turn
     expected_nonce = manager.bot_turn_nonce
-    delay_sec = manager.bot_session.rng.uniform(delay_min, delay_max)
-
-    def _fallback_bot_decision(mark: Mark) -> BotDecision:
-        if manager.bot_session is None:
-            manager.bot_session = create_bot_session(seed=manager.bot_seed)
-        return manager.bot_session.fallback_decision(manager.state,mark)
+    delay_sec = session.rng.uniform(delay_min, delay_max)
 
     async def _run_demo_move() -> None:
         should_retry = False
@@ -556,14 +559,18 @@ async def maybe_schedule_demo_move() -> None:
             if manager.bot_session is None:
                 manager.bot_session = create_bot_session(seed=manager.bot_seed)
 
+            # Both players receive only the last jointly committed position.
+            # O's current move is visible to the spectator as a preview, but is
+            # absent from X's board, score, FIFO queues, and search history.
             state_snapshot = deepcopy(manager.state)
+            state_snapshot.pending = {Mark.O: None, Mark.X: None}
             try:
                 decision = await asyncio.wait_for(
-                    asyncio.to_thread(manager.bot_session.choose_decision, state_snapshot, moving_mark),
+                    asyncio.to_thread(session.choose_decision, state_snapshot, moving_mark),
                     timeout=decision_timeout_sec,
                 )
             except Exception:
-                decision = _fallback_bot_decision(moving_mark)
+                decision = session.fallback_decision(state_snapshot, moving_mark)
 
             if manager.mode != MODE_DEMO or manager.game_over:
                 return
@@ -577,14 +584,25 @@ async def maybe_schedule_demo_move() -> None:
                 return
 
             try:
-                apply_move(manager.state, moving_mark, decision.row, decision.col)
-                summary = commit_single_move(manager.state, moving_mark)
+                try:
+                    apply_move(manager.state, moving_mark, decision.row, decision.col)
+                except ValueError:
+                    # A contested square gives only the same rejection a human
+                    # receives. Retry using the unchanged board and that rejected
+                    # square; never expose the opponent's new piece or score.
+                    opponent = Mark.X if moving_mark == Mark.O else Mark.O
+                    if manager.state.pending[opponent] != (decision.row, decision.col):
+                        raise
+                    state_snapshot.pending[opponent] = (decision.row, decision.col)
+                    decision = session.fallback_decision(state_snapshot, moving_mark)
+                    apply_move(manager.state, moving_mark, decision.row, decision.col)
+                summary = commit_turn(manager.state) if ready_to_commit(manager.state) else None
             except ValueError:
                 manager.bot_turn_nonce += 1
                 should_retry = True
                 return
 
-            added = summary.get("added", {})
+            added = summary.get("added", {}) if summary is not None else {}
             add_o = int(added.get("O", 0)) if isinstance(added, dict) else 0
             add_x = int(added.get("X", 0)) if isinstance(added, dict) else 0
             move_log_entry = (
@@ -614,6 +632,10 @@ async def maybe_schedule_demo_move() -> None:
 
             manager.local_next_mark = Mark.X if moving_mark == Mark.O else Mark.O
             await broadcast_state(refresh=True)
+            if summary is None:
+                manager.bot_turn_nonce += 1
+                should_schedule_next = True
+                return
 
             added = summary.get("added", {})
             add_o = int(added.get("O", 0)) if isinstance(added, dict) else 0
@@ -628,12 +650,12 @@ async def maybe_schedule_demo_move() -> None:
                 manager.game_over = True
                 winner = summary.get("winner")
                 winner_mark = winner if isinstance(winner, str) else None
+                manager.clear_demo_move_log(reason="game_over")
                 await manager.broadcast({
                     "type": "game_over",
                     "message": game_over_message(winner_mark),
                     "winner": winner_mark,
                 })
-                manager.clear_demo_move_log(reason="game_over")
                 return
 
             manager.bot_turn_nonce += 1
@@ -1027,7 +1049,8 @@ async def ws_endpoint(ws: WebSocket) -> None:
         if mark and mark in manager.players:
             preserve_demo_state = manager.mode == MODE_DEMO
             del manager.players[mark]
-            manager.state.pending[mark] = None
+            if not preserve_demo_state:
+                manager.state.pending[mark] = None
             if manager.mode in (MODE_HUMAN_VS_BOT, MODE_DEMO):
                 manager.cancel_bot_move_task()
                 manager.bot_pending_decision = None

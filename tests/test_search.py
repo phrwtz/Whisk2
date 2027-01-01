@@ -117,3 +117,35 @@ def test_search_factory_and_fallback_need_no_model():
     state.pending[Mark.X]=(0,3)
     decision=session.fallback_decision(state,Mark.O)
     assert (decision.row,decision.col) in WhiskEnvLegal(state,Mark.O)
+
+
+def test_attacking_profile_prefers_mutual_scoring_but_preserves_terminal_rules():
+    # Equal margins: balanced play is indifferent, while the attacking player
+    # prefers a turn in which both players score to one in which neither scores.
+    aggressive=SearchEngine(own_score_weight=1.1)
+    balanced=SearchEngine()
+    for engine in (aggressive,balanced):
+        engine.deadline=time.perf_counter()+5
+        engine.nodes=0
+    quiet=Position((),(),10,10)
+    mutual_scoring=Position((),(),14,14)
+    assert balanced.value(quiet,0)==balanced.value(mutual_scoring,0)
+    assert aggressive.value(mutual_scoring,0)>aggressive.value(quiet,0)
+    assert aggressive.value(Position((),(),49,50),0)==-10000
+    assert aggressive.value(Position((),(),50,49),0)==10000
+    assert aggressive.value(Position((),(),50,50),0)==0
+    assert create_bot_session().engine.own_score_weight==1.0
+    assert create_bot_session(own_score_weight=1.1).engine.own_score_weight==1.1
+
+
+def test_aggressive_search_keeps_winning_and_blocking_tactics():
+    pos=Position((0,1,2),(56,57,58),46,46)
+    engine=SearchEngine(own_score_weight=1.1,time_limit=1,max_depth=1,seed=1)
+    engine.deadline=time.perf_counter()+5
+    assert {3,59}<=set(engine.candidates(pos,True,2))
+    # It must still take a certain win instead of trading points for a loss.
+    state=state_with((0,1,2),(56,58),score=46)
+    before=deepcopy(state)
+    move,_=engine.choose(state,Mark.O)
+    assert move==(0,3)
+    assert state==before
