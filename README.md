@@ -53,7 +53,7 @@ After that one-time installation, click **Set up local server** on the Pages sit
 - **Local (one computer)** opens a shared board. Blue (O) moves first; red (X) moves next. Each move is committed and shown immediately. There is no simultaneous reveal or move animation in this mode.
 - **Remote (two computers)** creates a temporary public HTTPS invitation through an HTTPS relay. O’s host window shows **Invite X** with a copyable link. Send that link to the second player, who opens it in any browser and joins automatically as X. The second player does not install Python or Whisk.
 - **Play Against Computer** runs the Search player locally. Blue is the human; red is the computer. The additional half-second bot pause remains in place.
-- **Demo** uses independent Search players. O (blue) gives its own points and scoring prospects 10% extra weight; X (red) uses the balanced strategy. Both choose from the last jointly completed board without seeing the opponent’s current move. The viewer sees their moves one at a time, with two seconds of search time before each move. Scores and the winner are settled after both players choose.
+- **Demo** starts each new game with one uniformly random move from each player, then uses independent Search players. O (blue) gives its own points and scoring prospects 10% extra weight; X (red) uses the balanced strategy. Both choose from the last jointly completed board without seeing the opponent’s current move. The viewer sees their moves one at a time, with two seconds of search time before each move. Scores and the winner are settled after both players choose.
 
 Use **Game Options** beside **New Game** to end the current game and choose another mode on the same server. In Remote, only O (the host) has this control; X waits and rejoins automatically if O starts Remote again. The invitation link stays valid while the server and relay keep running.
 
@@ -142,7 +142,7 @@ Turn lifecycle is: `reserve -> wait -> commit -> reveal`.
 
 ## Computer player
 
-WhiskBot always uses the Search engine. Click **Play Against Computer** to play as blue against red. **Demo** uses the same Search engine for both colors from the first move; there is no player selector. See [Search details](SEARCH_PLAYER.md) for search settings and limits.
+WhiskBot always uses the Search engine. Click **Play Against Computer** to play as blue against red. **Demo** starts with one random move per color, then uses the same Search engine for both colors; there is no player selector. See [Search details](SEARCH_PLAYER.md) for search settings and limits.
 
 ## Modes
 

@@ -36,6 +36,11 @@ def run_harness(url,browser_path):
                     pending={'O':False,'X':False},game_over=False,highlight=[],refresh=True))
             first=dict(row=3,col=3,mark='O',age_rank=0)
             second=dict(row=4,col=4,mark='X',age_rank=0)
+            state([first,second],3)
+            assert page.locator('#board .cell-mark').count()==2
+            assert page.locator('.move-hand-layer').count()==0
+            print('PASS: rejoining shows existing marks immediately, without replaying old moves',flush=True)
+            page.evaluate("window.__handStarts=[]; new MutationObserver(records=>{for(const r of records) for(const n of r.addedNodes) if(n.classList?.contains('move-hand-layer')) __handStarts.push(performance.now());}).observe(document.body,{childList:true})")
             state([],0)
             state([first],1)
             page.wait_for_selector('.move-hand-O')
@@ -53,11 +58,12 @@ def run_harness(url,browser_path):
 
             assert page.locator('.cell[data-row="4"][data-col="4"] .cell-mark').count()==0
             page.wait_for_selector('.move-hand-X')
+            assert page.evaluate('__handStarts[1]-__handStarts[0]')>=1995
             page.evaluate("window.__travel = document.querySelector('.move-hand-X').getAnimations()[0]; __travel.pause(); __travel.currentTime=100")
             assert page.locator('.cell[data-row="4"][data-col="4"] .cell-mark').count()==0
             page.evaluate('__travel.finish()')
             page.wait_for_selector('.cell[data-row="4"][data-col="4"] .cell-mark')
-            print('PASS: O and queued X remain hidden through travel and repeated snapshots, then appear under the arriving hand',flush=True)
+            print('PASS: O and queued X remain hidden until hand arrival, and queued Demo hands start at least two seconds apart',flush=True)
             third=dict(row=2,col=2,mark='O',age_rank=0)
             state([first,second,third],3)
             page.wait_for_selector('.move-hand-O')

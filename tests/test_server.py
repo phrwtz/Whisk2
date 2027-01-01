@@ -711,38 +711,57 @@ def test_second_player_cannot_join_active_demo_game():
     manager.reset()
 
 
-def test_demo_uses_search_for_both_colors_from_the_first_move(monkeypatch):
+def test_demo_random_opening_then_search_with_two_second_pacing(monkeypatch):
     manager.reset()
-    monkeypatch.setenv("WHISK_DEMO_DELAY_MIN_SEC", "0")
-    monkeypatch.setenv("WHISK_DEMO_DELAY_MAX_SEC", "0")
+    monkeypatch.setenv('WHISK_DEMO_DELAY_MIN_SEC','0')
+    monkeypatch.setenv('WHISK_DEMO_DELAY_MAX_SEC','0')
     monkeypatch.setenv('WHISK_SEARCH_TIME_SEC','0.01')
     monkeypatch.setenv('WHISK_SEARCH_DEPTH','1')
     calls=[]
     times=[]
     def choose(self,state,mark):
-        assert self.engine.time_limit==2.0
-        assert self.engine.max_depth==8
+        assert self.engine.time_limit==2.0 and self.engine.max_depth==8
         calls.append((state.turn,mark))
         times.append(time.monotonic())
         occupied=state.board_occupancy()
-        row,col=next((r,c) for r in range(8) for c in range(8) if (r,c) not in occupied)
-        return BotDecision(row,col,"search_test",[BotCandidate(row,col,1.0)])
-    monkeypatch.setattr(SearchSession,"choose_decision",choose)
+        legal=[(r,c) for r in range(8) for c in range(8) if (r,c) not in occupied]
+        row,col=legal[0 if mark==Mark.O else -1]
+        return BotDecision(row,col,'search_test',[])
+    monkeypatch.setattr(SearchSession,'choose_decision',choose)
     try:
-        with TestClient(app).websocket_connect("/ws") as ws:
+        with TestClient(app).websocket_connect('/ws') as ws:
             started=time.monotonic()
-            ws.send_json({"type":"join","mode":"demo"})
-            _recv_type(ws,"joined")
-            _recv_state_where(ws,lambda m:m['local_next_mark']=='X',max_messages=30)
-            assert time.monotonic()-started >= 2.0
-            _recv_state_where(ws,lambda m:m["turn"]>=1,max_messages=30)
-            assert time.monotonic()-started >= 4.0
-            assert calls[:2]==[(0,Mark.O),(0,Mark.X)]
-            # Search starts during the pause instead of after an idle delay.
-            assert times[0]-started < 1.0
-            assert times[1]-times[0] >= 2.0
+            ws.send_json({'type':'join','mode':'demo'})
+            _recv_type(ws,'joined')
+            moves=[]
+            arrivals=[]
+            for i in range(4):
+                moves.append(_recv_type(ws,'demo_move',max_messages=40))
+                arrivals.append(time.monotonic())
+            assert [m['mark'] for m in moves]==['O','X','O','X']
+            assert [m['source'] for m in moves[:2]]==['demo_opening_random']*2
+            assert [m['source'] for m in moves[2:]]==['search_test']*2
+            assert arrivals[0]-started>=2.0
+            assert all(b-a>=1.99 for a,b in zip(arrivals,arrivals[1:]))
+            assert calls[:2]==[(1,Mark.O),(1,Mark.X)]
+            assert times[0]-arrivals[1]<1.0
+            assert times[1]-times[0]>=1.99
     finally:
         manager.reset()
+
+
+def test_random_demo_opening_is_varied_and_retries_only_legal_squares():
+    import random
+    from backend.app.main import random_demo_opening_decision
+    state=GameState()
+    decisions=[random_demo_opening_decision(state,random.Random(seed)) for seed in range(32)]
+    assert len({(d.row,d.col) for d in decisions})>=16
+    assert all(d.source=='demo_opening_random' for d in decisions)
+    state.pending[Mark.O]=(decisions[0].row,decisions[0].col)
+    for seed in range(32):
+        d=random_demo_opening_decision(state,random.Random(seed))
+        assert (d.row,d.col)!=state.pending[Mark.O]
+        assert 0<=d.row<8 and 0<=d.col<8
 
 
 def test_demo_mode_move_log_cleared_on_game_over(monkeypatch):
@@ -897,19 +916,20 @@ def test_bot_mode_seed_is_deterministic_for_same_opening(monkeypatch):
 def test_demo_hides_current_moves_and_scores_in_separate_player_sessions(monkeypatch):
     from copy import deepcopy
     manager.reset()
+    manager.state.turn=1
     snapshots=[]
     retries=[]
     def choose(self,state,mark):
         snapshots.append((self,mark,deepcopy(state)))
-        if state.turn==1 and mark==Mark.X:
+        if state.turn==2 and mark==Mark.X:
             raise RuntimeError('Search failure exercises the private fallback')
         # Deliberately contest the first square to verify rejection-only retries.
-        row,col=(0,0) if state.turn==0 else (1,0 if mark==Mark.O else 1)
+        row,col=(0,0) if state.turn==1 else (1,0 if mark==Mark.O else 1)
         return BotDecision(row,col,'search_test',[])
     def fallback(self,state,mark):
         retries.append((mark,deepcopy(state)))
         assert mark==Mark.X and state.scores=={Mark.O:0,Mark.X:0}
-        if state.turn==0:
+        if state.turn==1:
             assert not state.board_occupancy() and state.pending[Mark.O]==(0,0)
             return BotDecision(0,1,'search_test_retry',[])
         assert len(state.board_occupancy())==2
@@ -925,8 +945,8 @@ def test_demo_hides_current_moves_and_scores_in_separate_player_sessions(monkeyp
             _recv_type(ws,'joined')
             first=_recv_state_where(ws,lambda state:state['local_next_mark']=='X')
             assert len(first['pieces'])==1 and first['pieces'][0]['mark']=='O'
-            assert manager.state.turn==0 and not manager.state.board_occupancy()
-            _recv_state_where(ws,lambda state:state['turn']==2)
+            assert manager.state.turn==1 and not manager.state.board_occupancy()
+            _recv_state_where(ws,lambda state:state['turn']==3)
             assert len(snapshots)==4 and len(retries)==2
             assert snapshots[0][0].engine.own_score_weight==1.1
             assert snapshots[1][0].engine.own_score_weight==1.0
@@ -944,6 +964,7 @@ def test_demo_hides_current_moves_and_scores_in_separate_player_sessions(monkeyp
 
 def test_demo_preserves_hidden_first_choice_when_viewer_reconnects(monkeypatch):
     manager.reset()
+    manager.state.turn=1
     seen=[]
     def choose(self,state,mark):
         seen.append((mark,state.turn,len(state.board_occupancy())))
@@ -962,9 +983,9 @@ def test_demo_preserves_hidden_first_choice_when_viewer_reconnects(monkeypatch):
         with client.websocket_connect('/ws') as ws:
             ws.send_json({'type':'join','mode':'demo'})
             _recv_type(ws,'joined')
-            state=_recv_state_where(ws,lambda state:state['turn']==1)
+            state=_recv_state_where(ws,lambda state:state['turn']==2)
             assert len(state['pieces'])==2
-            assert seen[:2]==[(Mark.O,0,0),(Mark.X,0,0)]
+            assert seen[:2]==[(Mark.O,1,0),(Mark.X,1,0)]
     finally:
         manager.reset()
 

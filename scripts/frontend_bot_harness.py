@@ -73,6 +73,15 @@ def run_harness(base_url,bot_seed,browser_path=None):
             assert page.locator('.move-hand-layer').count()==0
             assert page.evaluate('ws === window.__originalSocket')
             print('PASS: Computer returns to options and cancels outstanding move animations',flush=True)
+            page.evaluate("""() => {
+              window.__demoMoves=[]; window.__demoVisible=[]; const seen=new Set();
+              ws.addEventListener('message',e=>{const m=JSON.parse(e.data); if(m.type==='demo_move') __demoMoves.push({...m,at:performance.now()});});
+              new MutationObserver(records=>{for(const r of records) for(const n of r.addedNodes) {
+                if(!n.classList?.contains('cell-mark')) continue;
+                const key=n.textContent+':'+r.target.dataset.row+','+r.target.dataset.col;
+                if(!seen.has(key)){seen.add(key); __demoVisible.push({key,at:performance.now()});}
+              }}).observe(boardEl,{subtree:true,childList:true});
+            }""")
             page.click('#demoBtn')
             page.wait_for_function('modeChosen === "demo"')
             assert page.locator('#activeBotPlayer').is_hidden()
@@ -82,6 +91,13 @@ def run_harness(base_url,bot_seed,browser_path=None):
             assert 'O to move' in page.locator('#messages').inner_text()
             assert 'scoring' not in page.locator('#messagesCard').inner_text()
             print('PASS: Demo shows X then O to move, without strategy descriptions',flush=True)
+            page.wait_for_function('__demoVisible.length >= 4',timeout=25000)
+            moves=page.evaluate('__demoMoves.slice(0,4)')
+            visible=page.evaluate('__demoVisible.slice(0,4)')
+            assert [m['source'] for m in moves[:2]]==['demo_opening_random']*2
+            assert all(m['source'].startswith('search_') for m in moves[2:])
+            assert all(b['at']-a['at']>=1950 for a,b in zip(visible,visible[1:])),visible
+            print('PASS: one random opening per color, followed by Search, with visible marks at least two seconds apart (within one animation frame)',flush=True)
             page.click('#gameOptionsBtn')
             page.wait_for_function('myMark === null && modeChosen === null')
             page.wait_for_timeout(1200)

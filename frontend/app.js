@@ -150,6 +150,7 @@ let gameOverMediaUntil = 0;
 let visiblePieceKeys = new Set();
 let moveAnimationQueue = Promise.resolve();
 let moveAnimationGeneration = 0;
+let lastDemoAnimationStart = null;
 const pendingAnimatedPieces = new Map();
 const activeMoveAnimations = new Set();
 let suppressOpponentRevealAnimationOnce = false;
@@ -721,6 +722,7 @@ function detectAppearingPieces(nextPieces) {
 
 function cancelMoveAnimations() {
   moveAnimationGeneration += 1;
+  lastDemoAnimationStart = null;
   for (const entry of activeMoveAnimations) {
     if (entry.animation) entry.animation.cancel();
     entry.layer.remove();
@@ -741,6 +743,19 @@ function revealAnimatedPiece(piece, generation) {
 async function animateMoveDrop(piece, generation) {
   const {mark, row, col} = piece;
   if (generation !== moveAnimationGeneration || pendingAnimatedPieces.get(pieceKey(piece)) !== piece) return;
+  if (modeChosen === MODE_DEMO) {
+    // Delayed/batched network updates must not become a fast replay of moves.
+    const deadline = lastDemoAnimationStart === null ? performance.now() : lastDemoAnimationStart + 2000;
+    while (performance.now() < deadline) {
+      await new Promise(resolve => window.setTimeout(resolve, Math.max(1, deadline - performance.now())));
+      if (generation !== moveAnimationGeneration || pendingAnimatedPieces.get(pieceKey(piece)) !== piece) return;
+    }
+    lastDemoAnimationStart = performance.now();
+  }
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    revealAnimatedPiece(piece, generation);
+    return;
+  }
   const target = boardEl.querySelector(`.cell[data-row="${row}"][data-col="${col}"]`);
   if (!target) {
     revealAnimatedPiece(piece, generation);
@@ -782,7 +797,7 @@ async function animateMoveDrop(piece, generation) {
 
 function queueMoveAnimations(pieces, options = {}) {
   if (modeChosen === MODE_LOCAL || !pieces || pieces.length === 0) return;
-  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (modeChosen !== MODE_DEMO && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const generation = moveAnimationGeneration;
   // Reserve these marks before rendering, including those waiting in the queue.
   for (const p of pieces) pendingAnimatedPieces.set(pieceKey(p), p);
@@ -1054,6 +1069,8 @@ function handleMessage(msg) {
     }
 
     case 'joined': {
+      // The first snapshot is the current board, not a stream of new moves.
+      skipNextStateAnimations = true;
       myMark = msg.mark;
       if (msg.invitation) showInvitation(msg.invitation);
       if (launchParameters.has('host') || launchParameters.has('join')) {

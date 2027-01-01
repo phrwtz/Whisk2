@@ -511,6 +511,14 @@ async def maybe_schedule_bot_move() -> None:
     manager.bot_move_task = asyncio.create_task(_run_bot_move())
 
 
+def random_demo_opening_decision(state: GameState, rng) -> BotDecision:
+    """Pick uniformly from legal squares using only this player's information."""
+    occupied = set(state.board_occupancy()) | state.reserved_squares()
+    legal = [(row, col) for row in range(8) for col in range(8) if (row, col) not in occupied]
+    row, col = rng.choice(legal)
+    return BotDecision(row, col, "demo_opening_random", [])
+
+
 async def maybe_schedule_demo_move() -> None:
     if manager.mode != MODE_DEMO or manager.game_over:
         return
@@ -561,13 +569,17 @@ async def maybe_schedule_demo_move() -> None:
             # absent from X's board, score, FIFO queues, and search history.
             state_snapshot = deepcopy(manager.state)
             state_snapshot.pending = {Mark.O: None, Mark.X: None}
-            try:
-                decision = await asyncio.wait_for(
-                    asyncio.to_thread(session.choose_decision, state_snapshot, moving_mark),
-                    timeout=decision_timeout_sec,
-                )
-            except Exception:
-                decision = session.fallback_decision(state_snapshot, moving_mark)
+            random_opening = state_snapshot.turn == 0 and not state_snapshot.board_occupancy()
+            if random_opening:
+                decision = random_demo_opening_decision(state_snapshot, session.rng)
+            else:
+                try:
+                    decision = await asyncio.wait_for(
+                        asyncio.to_thread(session.choose_decision, state_snapshot, moving_mark),
+                        timeout=decision_timeout_sec,
+                    )
+                except Exception:
+                    decision = session.fallback_decision(state_snapshot, moving_mark)
 
             # Spend the interval searching. Only wait if search finishes early.
             elapsed = asyncio.get_running_loop().time() - started
@@ -595,7 +607,8 @@ async def maybe_schedule_demo_move() -> None:
                     if manager.state.pending[opponent] != (decision.row, decision.col):
                         raise
                     state_snapshot.pending[opponent] = (decision.row, decision.col)
-                    decision = session.fallback_decision(state_snapshot, moving_mark)
+                    decision = (random_demo_opening_decision(state_snapshot, session.rng) if random_opening
+                                else session.fallback_decision(state_snapshot, moving_mark))
                     apply_move(manager.state, moving_mark, decision.row, decision.col)
                 summary = commit_turn(manager.state) if ready_to_commit(manager.state) else None
             except ValueError:
