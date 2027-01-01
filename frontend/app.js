@@ -21,6 +21,24 @@ for (const key of ['host', 'join']) {
 }
 const hostKey = launchParameters.get('host') || sessionStorage.getItem('whisk-host');
 const inviteKey = launchParameters.get('join') || sessionStorage.getItem('whisk-join');
+let waitingForInvitation = document.documentElement.classList.contains('joining-invitation');
+const invitationWaitingEl = document.getElementById('invitationWaiting');
+const invitationWaitingMessageEl = document.getElementById('invitationWaitingMessage');
+
+function updateInvitationWait(message) {
+  if (waitingForInvitation && invitationWaitingMessageEl) {
+    invitationWaitingMessageEl.textContent = message;
+  }
+}
+
+function finishInvitationWait() {
+  if (!waitingForInvitation || !myMark || !modeChosen) return;
+  waitingForInvitation = false;
+  if (invitationWaitingEl) invitationWaitingEl.setAttribute('aria-busy', 'false');
+  document.documentElement.classList.remove('joining-invitation');
+  statusEl.textContent = 'Connected. You are red.';
+}
+
 const invitationCard = document.getElementById('invitationCard');
 const invitationLink = document.getElementById('invitationLink');
 const invitationStatus = document.getElementById('invitationStatus');
@@ -889,7 +907,7 @@ function join(mode = null) {
 }
 
 function updatePreJoinUiFromLobby() {
-  if (myMark) return;
+  if (myMark || waitingForInvitation) return;
   const hostPresent = !!lobbyHostName;
 
   if (hostPresent) {
@@ -925,7 +943,7 @@ function connect() {
     if (ws !== socket) return;
     clearDemoReconnectTimer();
     demoReconnectAttempts = 0;
-    statusEl.textContent = 'Connected.';
+    statusEl.textContent = waitingForInvitation ? 'Joining blue’s game…' : 'Connected.';
     startWsHeartbeat();
     send({ type: 'lobby' });
     if (demoAutoRejoinPending) {
@@ -953,6 +971,7 @@ function connect() {
       scheduleDemoReconnect();
       return;
     }
+    updateInvitationWait('The connection was interrupted. Please refresh this invitation, and make sure blue’s game server is still running.');
     statusEl.textContent = 'Disconnected. Refresh to reconnect.';
     setStatusMessage('Disconnected. Refresh to reconnect.');
   });
@@ -1030,6 +1049,7 @@ function handleMessage(msg) {
       break;
 
     case 'error':
+      updateInvitationWait(`Unable to join: ${msg.message} Please ask blue for a fresh invitation link.`);
       setStatusMessage(`Error: ${msg.message}`);
       break;
 
@@ -1275,6 +1295,7 @@ function handleMessage(msg) {
       }
 
       render();
+      finishInvitationWait();
       break;
     }
 

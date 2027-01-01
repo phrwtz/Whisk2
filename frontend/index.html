@@ -4,6 +4,20 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Whisk</title>
+  <script>
+    // Choose the invitation view before any CSS or game script can load.
+    (() => {
+      let invited = new URLSearchParams(window.location.search).has('join');
+      try { invited = invited || !!sessionStorage.getItem('whisk-join'); } catch (_) {}
+      if (invited) document.documentElement.classList.add('joining-invitation');
+    })();
+  </script>
+  <style>
+    #invitationWaiting { display: none; }
+    html.joining-invitation #setup,
+    html.joining-invitation #game { display: none !important; }
+    html.joining-invitation #invitationWaiting { display: block; }
+  </style>
   <!-- WHISK_RUNTIME -->
   <link rel="stylesheet" href="./static/styles.css" />
 </head>
@@ -14,6 +28,11 @@
       <div id="status">Connecting…</div>
     </div>
   </header>
+
+  <section id="invitationWaiting" class="card" role="status" aria-live="polite" aria-busy="true">
+    <h2>Please wait…</h2>
+    <p id="invitationWaitingMessage">Joining blue’s game. You’ll play as red. The board will appear as soon as the connection is ready.</p>
+  </section>
 
   <section id="setup" class="card">
     <h2>Choose a game</h2>
